@@ -1,4 +1,5 @@
 #include "ArcadeGame6Entry.h"
+#include "ArcadeGame6Widget.h"
 #include "Camera/CameraComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -13,7 +14,7 @@ AArcadeGame6Entry::AArcadeGame6Entry()
 {
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.bStartWithTickEnabled = false;
-    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Base")));
+    MinigameWidgetClass = UArcadeGame6Widget::StaticClass();
     Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("PreviewCamera"));
     Camera->SetupAttachment(GetRootComponent());
     Camera->SetRelativeLocationAndRotation(FVector(-1100, 0, 76), FRotator(-4,0,0));
@@ -47,11 +48,11 @@ AArcadeGame6Entry::AArcadeGame6Entry()
     {
         auto* Light = CreateDefaultSubobject<UPointLightComponent>(I < 0 ? TEXT("Key") : TEXT("Fill"));
         Light->SetupAttachment(GetRootComponent());
-        Light->SetRelativeLocation(FVector(-405, I * 335, I < 0 ? 315 : 100));
+        Light->SetRelativeLocation(FVector(-405, I * 335, I < 0 ? 250 : -165));
         Light->SetMobility(EComponentMobility::Movable);
         Light->SetCastShadows(false);
         Light->bUseInverseSquaredFalloff = false;
-        Light->SetIntensity(I < 0 ? 3.9f : 2.6f);
+        Light->SetIntensity(I < 0 ? 3.9f : 3.6f);
         Light->SetLightColor(I < 0 ? FLinearColor(1,.87f,.75f) : FLinearColor(.59f,.82f,1));
         Light->SetAttenuationRadius(1260);
     }

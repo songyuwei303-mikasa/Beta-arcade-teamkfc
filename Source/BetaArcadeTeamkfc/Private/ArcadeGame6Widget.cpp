@@ -1,5 +1,7 @@
 #include "ArcadeGame6Widget.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "Components/OverlaySlot.h"
+#include "Components/PanelWidget.h"
 #include "Fonts/FontMeasure.h"
 #include "Engine/Texture2D.h"
 #include "Framework/Application/SlateApplication.h"
@@ -196,36 +198,52 @@ struct FCanvas
         else Label(Centre, FString::FromInt(FMath::CeilToInt(ToTurn)), 21, Signal);
     }
 
-    void Banner(const FGame6Round& Game, bool bArrows)
+    void Banner(const FGame6Round& Game, bool bArrows, float Extra)
     {
-        Box(V(0,0), V(1280,84), Ink);
-        Box(V(0,81), V(1280,4), RGB(0x304365));
+        // A board window can be square. Keep the machine centred and pin the
+        // bars to the visible edges instead of painting them across the rings.
+        const float Pad = FMath::Min(Extra * .2f, 40.f);
+        const float Top = 40 + Pad - Extra;
+        const float Bottom = 683 - Pad + Extra;
+        const float Bar = 81 + 2 * Pad - Extra;
+        Box(V(0,-Extra), V(1280,84 + 2 * Pad), Ink);
+        Box(V(0,Bar), V(1280,4), RGB(0x304365));
         const float Progress = float(Game.Remaining() / Game.Settings.Duration);
         const Color Clock = Game.Remaining() <= 5 ? Red : Mint;
-        Box(V(0,81), V(FMath::Max(1.f,1280*Progress),4), Clock);
-        Target(V(54,40), 24, true);
-        Label(V(137,40), TEXT("RING"), 29, Paper, TEXT("BoldItalic"));
-        Label(V(247,40), TEXT("RUSH"), 29, Gold, TEXT("BoldItalic"));
-        Box(V(330,19), V(108,42), Mint, 12);
-        Label(V(384,40), bArrows ? TEXT("ARROWS") : TEXT("WASD"), 16, Ink);
+        Box(V(0,Bar), V(FMath::Max(1.f,1280*Progress),4), Clock);
+        Target(V(54,Top), 24, true);
+        Label(V(137,Top), TEXT("RING"), 29, Paper, TEXT("BoldItalic"));
+        Label(V(247,Top), TEXT("RUSH"), 29, Gold, TEXT("BoldItalic"));
+        Box(V(330,Top-21), V(108,42), Mint, 12);
+        Label(V(384,Top), bArrows ? TEXT("ARROWS") : TEXT("WASD"), 16, Ink);
         const int32 Left = FMath::CeilToInt(Game.Remaining());
-        Label(V(640,39), FString::Printf(TEXT("%02d:%02d"), Left/60, Left%60), 39, Clock);
-        Label(V(1018,41), TEXT("SCORE"), 19, Blue);
-        Label(V(1164,39), FString::FromInt(Game.Score), FMath::Abs(Game.Score) < 10000 ? 39 : 27, Paper);
-        Box(V(0,647), V(1280,73), Ink);
-        Target(V(64,683), 19, true);
-        Label(V(184,683), FString::Printf(TEXT("QUICK  +%d"), Game.Settings.QuickPoints), 20, Gold);
-        Target(V(382,683), 19, false);
-        Label(V(476,683), FString::Printf(TEXT("HIT  +%d"), Game.Settings.NormalPoints), 20, Blue);
-        Label(V(733,683), FString::Printf(TEXT("MISS  -%d"), Game.Settings.MissPenalty), 20, Red);
-        Bomb(V(939,687), .36f, float(Game.Now));
-        Label(V(1082,683), FString::Printf(TEXT("STUN  %.1fs"), Game.Settings.StunDuration), 20, Paper);
+        Label(V(640,Top-1), FString::Printf(TEXT("%02d:%02d"), Left/60, Left%60), 39, Clock);
+        Label(V(1018,Top+1), TEXT("SCORE"), 19, Blue);
+        Label(V(1164,Top-1), FString::FromInt(Game.Score), FMath::Abs(Game.Score) < 10000 ? 39 : 27, Paper);
+        Box(V(0,647 + Extra - 2 * Pad), V(1280,73 + 2 * Pad), Ink);
+        Target(V(64,Bottom), 19, true);
+        Label(V(184,Bottom), FString::Printf(TEXT("QUICK  +%d"), Game.Settings.QuickPoints), 20, Gold);
+        Target(V(382,Bottom), 19, false);
+        Label(V(476,Bottom), FString::Printf(TEXT("HIT  +%d"), Game.Settings.NormalPoints), 20, Blue);
+        Label(V(733,Bottom), FString::Printf(TEXT("MISS  -%d"), Game.Settings.MissPenalty), 20, Red);
+        Bomb(V(939,Bottom+4), .36f, float(Game.Now));
+        Label(V(1082,Bottom), FString::Printf(TEXT("STUN  %.1fs"), Game.Settings.StunDuration), 20, Paper);
     }
 };
 }
 
 void UArcadeGame6Widget::Present(const FGame6Round& Round, bool bArrows, const FGame6Art& InArt, const FVector2f* Points)
 {
+    if (!bReady)
+    {
+        // The custom frame wraps its GameUIRoot to content. A paint-only widget has
+        // no intrinsic size. Stretch this instance's overlay without editing the WBP.
+        if (auto* HostSlot = GetParent() ? Cast<UOverlaySlot>(GetParent()->Slot) : nullptr)
+        {
+            HostSlot->SetHorizontalAlignment(HAlign_Fill);
+            HostSlot->SetVerticalAlignment(VAlign_Fill);
+        }
+    }
     View = Round;
     Artwork = InArt;
     for (int32 I = 0; I < 4; ++I) Centres[I] = Points[I];
@@ -247,16 +265,17 @@ int32 UArcadeGame6Widget::NativePaint(const FPaintArgs& Args, const FGeometry& G
     Art.Hub(View);
     for (int32 I = 0; I < FGame6Round::RingCount; ++I)
         Art.Ring(View, I, bUseArrows, Artwork, Centres[View.RingAt(I)]);
-    Art.Banner(View, bUseArrows);
+    const float Extra = FMath::Max(0.f, (Size.Y / Scale - Design.Y) * .5f);
+    Art.Banner(View, bUseArrows, Extra);
     if (!View.bRunning || View.IsStunned())
     {
-        Art.Box(V(0,85), V(1280,562), RGB(0x080B20, View.bRunning ? .3f : .75f));
+        const float Added = Extra - 2 * FMath::Min(Extra * .2f, 40.f);
+        Art.Box(V(0,85 - Added), V(1280,562 + 2 * Added), RGB(0x080B20, View.bRunning ? .3f : .75f));
         Art.Box(V(425,316), V(430,98), Ink, 24);
         const FString Message = View.bRunning ?
             FString::Printf(TEXT("STUNNED  %.1fs"), View.StunUntil - View.Now) :
             FString::Printf(TEXT("FINAL   %d"), View.Score);
         Art.Label(Centre, Message, 33, View.bRunning ? Red : Gold);
-        if (!View.bRunning) Art.Label(Centre + V(0,88), TEXT("R   /   PLAY AGAIN"), 20, Paper);
     }
     return Art.Layer;
 }
