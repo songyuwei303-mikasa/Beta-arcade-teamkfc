@@ -66,7 +66,7 @@ struct FGame6Ring
 };
 
 /** Timestamps are seconds since this round began.
- * Physical ring identities stay constant. Slots are clockwise from the top: W D S A. */
+ * Ring IDs 0..3 stay bound to W, D, S, A. Only their screen positions rotate. */
 struct BETAARCADETEAMKFC_API FGame6Round
 {
     static constexpr int32 RingCount = 4;
@@ -76,6 +76,7 @@ struct BETAARCADETEAMKFC_API FGame6Round
     void Advance(double Seconds);
     void SetInput(uint8 PressedMask);
     void Stop() { bRunning = false; Held = 0; }
+    // Destination after a turn, for spatial queries only. Input always uses ring IDs.
     int32 RingAt(int32 Slot) const { return (Slot - Offset + RingCount) % RingCount; }
     float TurnDegrees() const;
     double Remaining() const { return FMath::Max(0.0, Settings.Duration - Now); }
@@ -101,5 +102,5 @@ private:
     double BombTimes[BombCount] = {};
     void Expire(double Seconds);
     void Spawn(EGame6Item Item, double Seconds);
-    void Shoot(int32 Slot);
+    void Shoot(int32 RingIndex);
 };

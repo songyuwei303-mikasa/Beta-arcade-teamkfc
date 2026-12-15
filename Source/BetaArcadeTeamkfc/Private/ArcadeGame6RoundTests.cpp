@@ -22,10 +22,13 @@
 
 namespace Game6Tests
 {
-    static int32 FindSlot(const FGame6Round& Game, EGame6Item Item)
+    // W, D, S, A stay with the physical rings in their original order.
+    static const FVector2D RingKeys[] = {{0, 1}, {1, 0}, {0, -1}, {-1, 0}};
+
+    static int32 FindRing(const FGame6Round& Game, EGame6Item Item)
     {
-        for (int32 Slot = 0; Slot < FGame6Round::RingCount; ++Slot)
-            if (Game.Rings[Game.RingAt(Slot)].Item == Item) return Slot;
+        for (int32 Ring = 0; Ring < FGame6Round::RingCount; ++Ring)
+            if (Game.Rings[Ring].Item == Item) return Ring;
         return INDEX_NONE;
     }
 
@@ -50,13 +53,13 @@ bool FGame6ScoringTest::RunTest(const FString&)
     Settings.TargetInterval = 10.f;
     FGame6Round Game;
     Game.Start(Settings, 21);
-    const int32 Slot = Game6Tests::FindSlot(Game, EGame6Item::Target);
-    if (!TestTrue(TEXT("Starts with a target"), Slot != INDEX_NONE)) return false;
-    const uint8 Key = 1 << Slot;
+    const int32 Ring = Game6Tests::FindRing(Game, EGame6Item::Target);
+    if (!TestTrue(TEXT("Starts with a target"), Ring != INDEX_NONE)) return false;
+    const uint8 Key = 1 << Ring;
     Game.Advance(1.0);
     Game.SetInput(Key);
     TestEqual(TEXT("Exactly one second still counts as quick"), Game.Score, 3);
-    TestTrue(TEXT("Hit consumes target"), Game.Rings[Slot].Item == EGame6Item::Empty);
+    TestTrue(TEXT("Hit consumes target"), Game.Rings[Ring].Item == EGame6Item::Empty);
     Game.SetInput(Key);
     TestEqual(TEXT("Holding does not fire again"), Game.Score, 3);
     Game.SetInput(0);
@@ -84,20 +87,31 @@ bool FGame6DirectionTest::RunTest(const FString&)
     Settings.BombInterval = 6.f;
     FGame6Round Game;
     Game.Start(Settings, 7);
-    const int32 Original = Game6Tests::FindSlot(Game, EGame6Item::Target);
+    const int32 Original = Game6Tests::FindRing(Game, EGame6Item::Target);
     if (!TestTrue(TEXT("Initial target present"), Original != INDEX_NONE)) return false;
+    const uint8 Key = FGame6Round::DirectionMask(Game6Tests::RingKeys[Original]);
     Game.Advance(2.99);
     TestEqual(TEXT("No early rotation"), Game.Offset, 0);
-    Game.Advance(3.0);
-    const int32 Moved = Game6Tests::FindSlot(Game, EGame6Item::Target);
-    if (!TestEqual(TEXT("Clockwise by default"), Moved, (Original + 1) % 4)) return false;
-    TestEqual(TEXT("The same physical ring moved"), Game.RingAt(Moved), Original);
-    const FVector2D Directions[] = {{0, 1}, {1, 0}, {0, -1}, {-1, 0}};
-    Game.SetInput(FGame6Round::DirectionMask(Directions[Moved]));
-    TestEqual(TEXT("The new slot hits without refreshing target age"), Game.Score, 1);
+    FGame6Round Held = Game;
+    Held.SetInput(Key);
+    TestEqual(TEXT("Original key hits before turn"), Held.Score, 1);
+    Game.Advance(3.18);
+    TestTrue(TEXT("Clockwise turn in progress"), Game.TurnDegrees() > 0 && Game.TurnDegrees() < 90);
+    FGame6Round MidTurn = Game;
+    MidTurn.SetInput(Key);
+    TestEqual(TEXT("Original key hits while turning"), MidTurn.Score, 1);
+    Held.Advance(3.18);
+    Held.SetInput(Key);
+    Held.Advance(3.4);
+    Held.SetInput(Key);
+    TestEqual(TEXT("Holding across a turn never fires again"), Held.Score, 1);
+    Game.Advance(3.4);
+    TestEqual(TEXT("Ring moved one slot clockwise"), Game.RingAt((Original + 1) % 4), Original);
+    Game.SetInput(Key);
+    TestEqual(TEXT("Original key hits after turn without refreshing age"), Game.Score, 1);
     Game.SetInput(0);
     Game.SetInput(FGame6Round::DirectionMask(FVector2D(0.707, 0.707)));
-    TestEqual(TEXT("Diagonal presses two empty slots"), Game.Score, -1);
+    TestEqual(TEXT("Diagonal presses two empty rings"), Game.Score, -1);
     Game.SetInput(FGame6Round::DirectionMask(FVector2D(0, 1)));
     Game.SetInput(FGame6Round::DirectionMask(FVector2D::ZeroVector, false, true));
     Game.SetInput(FGame6Round::DirectionMask(FVector2D(0, 1)));
@@ -108,15 +122,21 @@ bool FGame6DirectionTest::RunTest(const FString&)
 
     Settings.TurnMode = EGame6TurnMode::Counterclockwise;
     Game.Start(Settings, 7);
-    Game.Advance(3.0);
+    Game.Advance(3.4);
     TestEqual(TEXT("Counterclockwise moves up to left"), Game.RingAt(3), 0);
+    Game.SetInput(Key);
+    TestEqual(TEXT("Reverse turn preserves the original key"), Game.Score, 1);
     Settings.TurnMode = EGame6TurnMode::Random;
     bool bClockwise = false, bCounterclockwise = false;
     for (int32 Seed = 0; Seed < 32; ++Seed)
     {
         Game.Start(Settings, Seed);
-        Game.Advance(3.0);
+        const int32 Ring = Game6Tests::FindRing(Game, EGame6Item::Target);
+        if (!TestTrue(TEXT("Seeded target present"), Ring != INDEX_NONE)) return false;
+        Game.Advance(3.4);
         TestTrue(TEXT("Random mode moves one slot"), Game.Offset == 1 || Game.Offset == 3);
+        Game.SetInput(FGame6Round::DirectionMask(Game6Tests::RingKeys[Ring]));
+        TestEqual(TEXT("Random turn preserves the original key"), Game.Score, 1);
         bClockwise |= Game.Offset == 1;
         bCounterclockwise |= Game.Offset == 3;
     }
@@ -133,19 +153,19 @@ bool FGame6BombTest::RunTest(const FString&)
     FGame6Round Game;
     Game.Start(Settings, 44);
     for (int32 Step = 1; Step < 160 && !Game.BombsSpawned; ++Step) Game.Advance(Step / 20.0);
-    const int32 Slot = Game6Tests::FindSlot(Game, EGame6Item::Bomb);
-    if (!TestTrue(TEXT("First bomb appears"), Slot != INDEX_NONE)) return false;
+    const int32 Ring = Game6Tests::FindRing(Game, EGame6Item::Bomb);
+    if (!TestTrue(TEXT("First bomb appears"), Ring != INDEX_NONE)) return false;
     FGame6Round Untouched = Game;
-    const double Expiry = Game.Rings[Slot].Spawned + 3.0;
+    const double Expiry = Game.Rings[Ring].Spawned + 3.0;
     Untouched.Advance(Expiry - 0.001);
-    TestTrue(TEXT("Bomb persists until three seconds"), Untouched.Rings[Slot].Item == EGame6Item::Bomb);
+    TestTrue(TEXT("Bomb persists until three seconds"), Untouched.Rings[Ring].Item == EGame6Item::Bomb);
     Untouched.Advance(Expiry);
-    TestTrue(TEXT("Bomb disappears on its own"), Untouched.Rings[Slot].Item == EGame6Item::Empty);
+    TestTrue(TEXT("Bomb disappears on its own"), Untouched.Rings[Ring].Item == EGame6Item::Empty);
 
     const double HitTime = Game.Now;
-    Game.SetInput(1 << Slot);
-    TestTrue(TEXT("Bomb consumed and stun starts"), Game.Rings[Slot].Item == EGame6Item::Empty && Game.IsStunned());
-    const uint8 Other = 1 << ((Slot + 1) % 4);
+    Game.SetInput(1 << Ring);
+    TestTrue(TEXT("Bomb consumed and stun starts"), Game.Rings[Ring].Item == EGame6Item::Empty && Game.IsStunned());
+    const uint8 Other = 1 << ((Ring + 1) % 4);
     Game.Advance(HitTime + 1.499);
     Game.SetInput(Other);
     TestTrue(TEXT("Stunned input ignored"), Game.IsStunned() && Game.Score == 0);
@@ -217,6 +237,7 @@ namespace Game6Tests
     struct FShotCheck
     {
         double LastTick = -1;
+        int32 Ring = INDEX_NONE;
         int32 Score = 0;
         bool bDone = false;
 
@@ -225,12 +246,10 @@ namespace Game6Tests
             if (bDone || Game.Now <= LastTick) return;
             if (LastTick < 0)
             {
-                const int32 Slot = FindSlot(Game, EGame6Item::Target);
-                if (Slot == INDEX_NONE || Game.NextRotation - Game.Now < .4 ||
-                    Game.Rings[Game.RingAt(Slot)].Expires - Game.Now < .4) return;
-                const FVector2D Keys[] = {{0, 1}, {1, 0}, {0, -1}, {-1, 0}};
+                Ring = FindRing(Game, EGame6Item::Target);
+                if (Ring == INDEX_NONE || Game.Rings[Ring].Expires - Game.Now < .4) return;
                 Test->TestEqual(TEXT("No score before the first shot"), Game.Score, 0);
-                IArcadeInputReceiver::Execute_ArcadeDirection(Run, Run->Seat, Keys[Slot]);
+                IArcadeInputReceiver::Execute_ArcadeDirection(Run, Run->Seat, RingKeys[Ring]);
                 LastTick = Game.Now;
                 return;
             }
@@ -238,6 +257,7 @@ namespace Game6Tests
             {
                 if (!Game.Score) return;
                 Score = Game.Score;
+                Test->TestTrue(TEXT("Hit the intended physical ring"), Game.Rings[Ring].ShotAt > LastTick);
                 LastTick = Game.Now;
                 Test->TestTrue(TEXT("One target scored"), Score == Game.Settings.QuickPoints || Score == Game.Settings.NormalPoints);
                 return;
@@ -292,8 +312,8 @@ namespace Game6Tests
                     FMath::Abs(FMath::FindDeltaAngleDegrees(Entry->GetRotor()->GetRelativeRotation().Roll, double(Game.TurnDegrees()))) < .1);
                 bChecked = true;
             }
-            const int32 Index = FindSlot(Game, EGame6Item::Target);
-            if (!bCaptured && Index != INDEX_NONE && (FindSlot(Game, EGame6Item::Bomb) != INDEX_NONE || Game.Remaining() < 3))
+            const int32 Index = FindRing(Game, EGame6Item::Target);
+            if (!bCaptured && Index != INDEX_NONE && (FindRing(Game, EGame6Item::Bomb) != INDEX_NONE || Game.Remaining() < 3))
             {
                 Test->TestTrue(TEXT("Test HUD fits camera image"), HudFitsImage(Mode->Presentation.Get()));
                 FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/Game6ArcadePlay.png"), true, false);
@@ -362,7 +382,7 @@ namespace Game6Tests
                 Test->TestEqual(TEXT("Natural submission"), Result.Reason, EArcadeMinigameEndReason::Submitted);
                 Test->TestEqual(TEXT("Successful outcome"), Result.Outcome, EArcadeMinigameOutcome::Completed);
                 Test->TestTrue(TEXT("Countdown reached zero"), Result.ElapsedSeconds >= Duration);
-                Test->TestTrue(TEXT("Checked streamed HUD and held input"), bCaptured && Shot.bDone);
+                Test->TestTrue(TEXT("Checked streamed rotation, HUD and held input"), bSpinCaptured && bCaptured && Shot.bDone);
                 Test->TestEqual(TEXT("Final score is one hit"), Result.Score, double(Shot.Score));
                 Test->TestTrue(TEXT("Instance released"), !Host->StreamingLevel && !Host->ActiveEntry &&
                     !Host->ActiveRun && !Host->Presentation && !World->GetSubsystem<UArcadeMinigameSubsystem>()->GetSession(0));
@@ -393,7 +413,15 @@ namespace Game6Tests
                 Duration = Entry->GetRound().Settings.Duration;
                 Deadline += Duration;
             }
-            Shot.Update(Test, Run.Get(), Entry->GetRound());
+            const auto& Game = Entry->GetRound();
+            if (!bSpinCaptured && Game.Now >= 3.18)
+            {
+                Test->TestTrue(TEXT("Captured the first turn in motion"), Game.TurnDegrees() > 0 && Game.TurnDegrees() < 90);
+                FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/Game6ArcadeSpin.png"), true, false);
+                bSpinCaptured = true;
+                return false;
+            }
+            if (bSpinCaptured) Shot.Update(Test, Run.Get(), Game);
             if (!bCaptured && Run->GetElapsedSeconds() >= FMath::Min(5.05, Duration * .6))
             {
                 Test->TestTrue(TEXT("Streamed HUD fits camera image"), HudFitsImage(Host->Presentation.Get()));
@@ -416,6 +444,7 @@ namespace Game6Tests
         double Deadline = FPlatformTime::Seconds() + 65;
         double Duration = 0;
         FShotCheck Shot;
+        bool bSpinCaptured = false;
         bool bCaptured = false;
     };
 }

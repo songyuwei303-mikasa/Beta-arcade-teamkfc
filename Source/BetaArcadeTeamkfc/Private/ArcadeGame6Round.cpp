@@ -116,13 +116,13 @@ void FGame6Round::SetInput(uint8 PressedMask)
     if (!bRunning) return;
     const uint8 NewPresses = PressedMask & ~Held;
     Held = PressedMask; // Presses during stun are consumed, never queued.
-    for (int32 Slot = 0; Slot < RingCount && !IsStunned(); ++Slot)
-        if (NewPresses & (1 << Slot)) Shoot(Slot);
+    for (int32 RingIndex = 0; RingIndex < RingCount && !IsStunned(); ++RingIndex)
+        if (NewPresses & (1 << RingIndex)) Shoot(RingIndex);
 }
 
-void FGame6Round::Shoot(int32 Slot)
+void FGame6Round::Shoot(int32 RingIndex)
 {
-    FGame6Ring& Ring = Rings[RingAt(Slot)];
+    FGame6Ring& Ring = Rings[RingIndex];
     Ring.ShotAt = Now;
     switch (Ring.Item)
     {

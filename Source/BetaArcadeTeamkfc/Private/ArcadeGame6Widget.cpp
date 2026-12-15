@@ -107,14 +107,14 @@ struct FCanvas
         Line({At(-14,16), At(14,-12)}, Red, 10 * Scale);
     }
 
-    void Key(V P, int32 Slot, Color Rim, bool bArrows)
+    void Key(V P, int32 Index, Color Rim, bool bArrows)
     {
         Box(P - V(32,28), V(64,64), Ink, 15);
         Box(P - V(28,25), V(56,56), Rim * .45f, 11);
         Box(P - V(28,27), V(56,52), Rim, 11);
         if (bArrows)
         {
-            const V D = Radial(Slot * HALF_PI);
+            const V D = Radial(Index * HALF_PI);
             const V Side(-D.Y, D.X);
             Line({ P - D*14, P + D*14 }, Ink, 6);
             Line({ P + Side*13, P + D*14, P - Side*13 }, Ink, 6);
@@ -122,7 +122,7 @@ struct FCanvas
         else
         {
             static const TCHAR* Keys[] = {TEXT("W"), TEXT("D"), TEXT("S"), TEXT("A")};
-            Label(P - V(0,1), Keys[Slot], 25, Ink);
+            Label(P - V(0,1), Keys[Index], 25, Ink);
         }
     }
 
@@ -137,9 +137,8 @@ struct FCanvas
             &Brush, ESlateDrawEffect::None, Color::White.CopyWithNewOpacity(Opacity));
     }
 
-    void Ring(const FGame6Round& Game, int32 Slot, bool bArrows, const FGame6Art& Art, V P)
+    void Ring(const FGame6Round& Game, int32 Index, bool bArrows, const FGame6Art& Art, V P)
     {
-        const int32 Index = Game.RingAt(Slot);
         const auto& Data = Game.Rings[Index];
         const auto Rim = Rims[Index];
         Image(Art.RimIcon(Index), P, 145);
@@ -179,7 +178,7 @@ struct FCanvas
             const V Pop = P - V(0, FX * 20 + (Data.Item == EGame6Item::Empty ? 0 : 48));
             Label(Pop, bBlast ? TEXT("BOOM") : FString::Printf(TEXT("%+d"), Delta), bBlast ? 26 : 36, Tint);
         }
-        Key(P + V(82, 35), Slot, Rim, bArrows);
+        Key(P + V(82, 35), Index, Rim, bArrows);
     }
 
     void Hub(const FGame6Round& Game)
@@ -263,8 +262,9 @@ int32 UArcadeGame6Widget::NativePaint(const FPaintArgs& Args, const FGeometry& G
     const auto Surface = Geometry.MakeChild(Design, FSlateLayoutTransform(Scale, (Size - Design * Scale)*.5f));
     Game6Art::FCanvas Art{Surface, Elements, LayerId};
     Art.Hub(View);
+    // Centres already follow the rotating mounts, including between quarter turns.
     for (int32 I = 0; I < FGame6Round::RingCount; ++I)
-        Art.Ring(View, I, bUseArrows, Artwork, Centres[View.RingAt(I)]);
+        Art.Ring(View, I, bUseArrows, Artwork, Centres[I]);
     const float Extra = FMath::Max(0.f, (Size.Y / Scale - Design.Y) * .5f);
     Art.Banner(View, bUseArrows, Extra);
     if (!View.bRunning || View.IsStunned())
