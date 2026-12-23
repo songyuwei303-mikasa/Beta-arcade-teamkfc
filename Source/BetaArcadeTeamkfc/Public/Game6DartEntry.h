@@ -23,4 +23,10 @@ public:
 
     virtual void OnPrepare_Implementation(UArcadeMinigameSession* Run) override;
     virtual void Tick(float DeltaSeconds) override;
+
+private:
+    FGuid ActiveRound;
+
+    UFUNCTION()
+    void HandleSessionEnd(FArcadeMinigameResult Result);
 };

@@ -6,6 +6,14 @@
 
 class USceneComponent;
 class UStaticMeshComponent;
+class UStaticMesh;
+
+// Fixed identities carried by the rotor, in clockwise order from the top.
+UENUM(BlueprintType)
+enum class EDartRing : uint8 { W, D, S, A };
+
+UENUM(BlueprintType)
+enum class EDartItem : uint8 { Empty, Target, BombA, BombB };
 
 UENUM(BlueprintType)
 enum class EDartTurnDirection : uint8
@@ -39,6 +47,50 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Rotation")
     EDartTurnDirection TurnDirection = EDartTurnDirection::Random;
+
+    // Each mesh's bounding-box center is placed at the corresponding SpawnPoint.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Items", meta=(DisplayName="Target Mesh"))
+    TObjectPtr<UStaticMesh> TargetMesh;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Items", meta=(DisplayName="Bomb Mesh A"))
+    TObjectPtr<UStaticMesh> BombMeshA;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Items", meta=(DisplayName="Bomb Mesh B"))
+    TObjectPtr<UStaticMesh> BombMeshB;
+
+    /** Local translation after centering, rotation about the visual center and mesh scale. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Items")
+    FTransform TargetOffset = FTransform::Identity;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Items")
+    FTransform BombAOffset = FTransform::Identity;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Items")
+    FTransform BombBOffset = FTransform::Identity;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Timing", meta=(ClampMin="0.05", Units="s"))
+    float TargetSpawnInterval = 1.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Timing", meta=(ClampMin="0.05", Units="s"))
+    float TargetLifetime = 2.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Timing", meta=(ClampMin="0.05", Units="s"))
+    float BombLifetime = 3.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Timing", meta=(ClampMin="0", ClampMax="64"))
+    int32 BombCount = 4;
+
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Timing", meta=(ClampMin="0", Units="s"))
+    float QuickHitWindow = 1.f;
+
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Dart|Round")
+    int32 BombsSpawned = 0;
+
+    UFUNCTION(BlueprintPure, Category="Dart|Round")
+    EDartItem GetItem(EDartRing Ring) const;
+
+    UFUNCTION(BlueprintPure, Category="Dart|Round")
+    bool IsQuickTarget(EDartRing Ring) const;
 
     // Ring roots are the visual centers. The imported meshes may have unrelated origins.
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Dart|Ring W")
@@ -93,10 +145,35 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Dart|Ring A")
     TObjectPtr<UStaticMeshComponent> PreviewA;
 
-    void ResetForRun();
+    virtual void BeginPlay() override;
+    bool ResetForRun(double RoundSeconds = 20.0);
     void UpdateFromClock(double Elapsed);
+    void ClearItems();
 
 private:
+    struct FSlot
+    {
+        EDartItem Item = EDartItem::Empty;
+        double SpawnedAt = 0;
+        double ExpiresAt = 0;
+    };
+
+    static constexpr int32 RingCount = 4;
+    FSlot Slots[RingCount];
+    TArray<double> BombTimes;
+    FRandomStream SpawnRandom;
+    double RoundLength = 0;
+    double Clock = 0;
+    double NextTargetTime = 0;
+    double BombSeconds = 0;
+
+    void PlanBombs();
+    void UpdateItems(double Elapsed);
+    void ExpireItems(double Time);
+    bool CanFitTarget(double Until) const;
+    void ShowItem(int32 Index, EDartItem Item, double Time, double Lifetime);
+    UStaticMeshComponent* DisplayFor(int32 Index) const;
+
     FQuat RestRotation = FQuat::Identity;
     FRandomStream Random;
     bool bHasRestRotation = false;

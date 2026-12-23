@@ -1,5 +1,6 @@
 #include "Game6DartEntry.h"
 #include "Game6DartBoard.h"
+#include "Engine/World.h"
 
 AGame6DartEntry::AGame6DartEntry()
 {
@@ -19,9 +20,26 @@ void AGame6DartEntry::OnPrepare_Implementation(UArcadeMinigameSession* Run)
         return;
     }
 
-    DartBoardRef->ResetForRun();
+    auto* Sessions = GetWorld()->GetSubsystem<UArcadeMinigameSubsystem>();
+    if (!Sessions || !DartBoardRef->ResetForRun(RoundSeconds))
+    {
+        Run->Cancel();
+        return;
+    }
+    ActiveRound = Run->SessionId;
+    Sessions->OnSessionEnded.AddUniqueDynamic(this, &AGame6DartEntry::HandleSessionEnd);
     if (Run->MarkReady()) SetActorTickEnabled(true);
     else Run->Cancel();
+}
+
+void AGame6DartEntry::HandleSessionEnd(FArcadeMinigameResult Result)
+{
+    if (Result.SessionId != ActiveRound) return;
+    ActiveRound.Invalidate();
+    SetActorTickEnabled(false);
+    if (IsValid(DartBoardRef)) DartBoardRef->ClearItems();
+    if (auto* Sessions = GetWorld()->GetSubsystem<UArcadeMinigameSubsystem>())
+        Sessions->OnSessionEnded.RemoveDynamic(this, &AGame6DartEntry::HandleSessionEnd);
 }
 
 void AGame6DartEntry::Tick(float DeltaSeconds)
@@ -47,7 +65,7 @@ void AGame6DartEntry::Tick(float DeltaSeconds)
     if (Elapsed >= RoundSeconds)
     {
         SetActorTickEnabled(false);
-        // Rotation preview only. Never award an unplayed board cell.
+        // Spawn preview only. Never award an unplayed board cell.
         Run->Finish(0.0, false);
         return;
     }
