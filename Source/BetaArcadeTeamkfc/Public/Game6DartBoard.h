@@ -68,11 +68,9 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Items")
     FTransform BombBOffset = FTransform::Identity;
 
+    /** Delay from a successful hit to the next target. An unhit target stays until the round ends. */
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Timing", meta=(ClampMin="0.05", Units="s"))
     float TargetSpawnInterval = 1.f;
-
-    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Timing", meta=(ClampMin="0.05", Units="s"))
-    float TargetLifetime = 2.f;
 
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Timing", meta=(ClampMin="0.05", Units="s"))
     float BombLifetime = 3.f;
@@ -91,6 +89,10 @@ public:
 
     UFUNCTION(BlueprintPure, Category="Dart|Round")
     bool IsQuickTarget(EDartRing Ring) const;
+
+    /** Only taking a target schedules the next one. The caller advances the board clock first. */
+    EDartItem TakeItem(EDartRing Ring);
+    USceneComponent* GetEffectPoint(EDartRing Ring) const;
 
     // Ring roots are the visual centers. The imported meshes may have unrelated origins.
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Dart|Ring W")
@@ -155,7 +157,6 @@ private:
     {
         EDartItem Item = EDartItem::Empty;
         double SpawnedAt = 0;
-        double ExpiresAt = 0;
     };
 
     static constexpr int32 RingCount = 4;
@@ -164,14 +165,12 @@ private:
     FRandomStream SpawnRandom;
     double RoundLength = 0;
     double Clock = 0;
-    double NextTargetTime = 0;
+    TOptional<double> NextTargetTime;
     double BombSeconds = 0;
 
     void PlanBombs();
     void UpdateItems(double Elapsed);
-    void ExpireItems(double Time);
-    bool CanFitTarget(double Until) const;
-    void ShowItem(int32 Index, EDartItem Item, double Time, double Lifetime);
+    void ShowItem(EDartItem Item, double Time);
     UStaticMeshComponent* DisplayFor(int32 Index) const;
 
     FQuat RestRotation = FQuat::Identity;

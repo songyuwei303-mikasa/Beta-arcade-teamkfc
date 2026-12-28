@@ -68,7 +68,7 @@ void AGame6DartBoard::BeginPlay()
 bool AGame6DartBoard::ResetForRun(double RoundSeconds)
 {
     ClearItems();
-    Clock = NextTargetTime = 0;
+    Clock = 0;
     BombsSpawned = 0;
     if (!IsValid(TargetMesh) || (BombCount > 0 && (!IsValid(BombMeshA) || !IsValid(BombMeshB))))
     {
@@ -76,6 +76,7 @@ bool AGame6DartBoard::ResetForRun(double RoundSeconds)
         return false;
     }
     RoundLength = FMath::Max(0.1, RoundSeconds);
+    NextTargetTime = 0.0;
     SpawnRandom.GenerateNewSeed();
     PlanBombs();
     if (!bHasRestRotation)
@@ -140,9 +141,31 @@ bool AGame6DartBoard::IsQuickTarget(EDartRing Ring) const
         Clock - Slots[static_cast<int32>(Ring)].SpawnedAt <= QuickHitWindow;
 }
 
+EDartItem AGame6DartBoard::TakeItem(EDartRing Ring)
+{
+    const EDartItem Item = GetItem(Ring);
+    if (Item != EDartItem::Empty)
+    {
+        const int32 Index = static_cast<int32>(Ring);
+        Slots[Index] = {};
+        DisplayFor(Index)->SetVisibility(false);
+        if (Item == EDartItem::Target)
+            NextTargetTime = Clock + FMath::Max(0.05, double(TargetSpawnInterval));
+    }
+    return Item;
+}
+
+USceneComponent* AGame6DartBoard::GetEffectPoint(EDartRing Ring) const
+{
+    USceneComponent* const Points[] = { EffectPointW, EffectPointD, EffectPointS, EffectPointA };
+    const int32 Index = static_cast<int32>(Ring);
+    return Index < RingCount ? Points[Index] : nullptr;
+}
+
 void AGame6DartBoard::ClearItems()
 {
     RoundLength = 0;
+    NextTargetTime.Reset();
     BombTimes.Reset();
     for (int32 I = 0; I < RingCount; ++I)
     {
@@ -157,57 +180,31 @@ void AGame6DartBoard::ClearItems()
 
 void AGame6DartBoard::PlanBombs()
 {
-    // Spread the quota over the whole round. Each window can fit up to four
-    // simultaneous bombs and reserves the full lifespan before its end.
+    // Each bomb owns a separate time window, including its entire lifetime.
     BombSeconds = FMath::Clamp(double(BombLifetime), 0.05, RoundLength);
     const int32 Requested = FMath::Clamp(BombCount, 0, 64);
     if (Requested == 0) return;
-    const int32 Windows = FMath::Clamp(FMath::FloorToInt(RoundLength / BombSeconds), 1, Requested);
-    const int32 Count = FMath::Min(Requested, RingCount * Windows);
+    const int32 Count = FMath::Clamp(FMath::FloorToInt(RoundLength / BombSeconds), 1, Requested);
     if (Count < Requested)
     {
         UE_LOG(LogTemp, Warning, TEXT("[Game6Dart] Only %d of %d bombs fit. Increase round time or shorten bomb lifetime."), Count, Requested);
     }
-    const double Width = RoundLength / Windows;
+    const double Width = RoundLength / Count;
     const double Slack = FMath::Max(0.0, Width - BombSeconds);
     for (int32 I = 0; I < Count; ++I)
     {
-        const int32 Window = (I * Windows) / Count;
-        BombTimes.Add(Window * Width + Slack * SpawnRandom.FRandRange(0.2f, 0.95f));
+        BombTimes.Add(I * Width + Slack * SpawnRandom.FRandRange(0.2f, 0.95f));
     }
-    BombTimes.Sort();
 }
 
-bool AGame6DartBoard::CanFitTarget(double Until) const
+void AGame6DartBoard::ShowItem(EDartItem Item, double Time)
 {
-    // A target may only take a ring if every scheduled bomb during its
-    // lifetime still has a place. Never evict an item that is already visible.
-    for (int32 I = BombsSpawned; I < BombTimes.Num() && BombTimes[I] < Until; ++I)
-    {
-        const double At = BombTimes[I];
-        int32 Busy = 0;
-        for (const FSlot& Slot : Slots)
-            if (Slot.Item != EDartItem::Empty && Slot.ExpiresAt > At) ++Busy;
-        for (int32 J = I; J >= BombsSpawned && BombTimes[J] + BombSeconds > At; --J)
-            ++Busy;
-        if (Busy >= RingCount) return false;
-    }
-    return true;
-}
-
-void AGame6DartBoard::ExpireItems(double Time)
-{
+    int32 Free[RingCount], Count = 0;
     for (int32 I = 0; I < RingCount; ++I)
-    {
-        FSlot& Slot = Slots[I];
-        if (Slot.Item == EDartItem::Empty || Time < Slot.ExpiresAt) continue;
-        Slot.Item = EDartItem::Empty;
-        DisplayFor(I)->SetVisibility(false);
-    }
-}
+        if (Slots[I].Item == EDartItem::Empty) Free[Count++] = I;
+    if (!ensure(Count > 0)) return;
+    const int32 Index = Free[SpawnRandom.RandRange(0, Count - 1)];
 
-void AGame6DartBoard::ShowItem(int32 Index, EDartItem Item, double Time, double Lifetime)
-{
     UStaticMesh* Mesh = Item == EDartItem::Target ? TargetMesh.Get() :
         (Item == EDartItem::BombA ? BombMeshA.Get() : BombMeshB.Get());
     const FTransform& Offset = Item == EDartItem::Target ? TargetOffset :
@@ -222,49 +219,34 @@ void AGame6DartBoard::ShowItem(int32 Index, EDartItem Item, double Time, double 
     View->SetRelativeTransform(Local);
     View->SetHiddenInGame(false);
     View->SetVisibility(true);
-    Slots[Index] = { Item, Time, Time + Lifetime };
+    Slots[Index] = { Item, Time };
 }
 
 void AGame6DartBoard::UpdateItems(double Elapsed)
 {
-    // Resolve deadlines in session time, not in frame counts. A bomb takes
-    // priority over a target with the same timestamp.
-    for (;;)
+    // Skip missed bomb windows on a slow frame. Only the latest can still be visible.
+    int32 DueBomb = INDEX_NONE;
+    while (BombTimes.IsValidIndex(BombsSpawned) && BombTimes[BombsSpawned] <= Elapsed)
+        DueBomb = BombsSpawned++;
+
+    for (int32 I = 0; I < RingCount; ++I)
     {
-        const bool bBomb = BombTimes.IsValidIndex(BombsSpawned) && BombTimes[BombsSpawned] <= NextTargetTime;
-        const double Time = bBomb ? BombTimes[BombsSpawned] : NextTargetTime;
-        if (Time > Elapsed) break;
-        ExpireItems(Time);
-
-        int32 Free[RingCount], Count = 0;
-        for (int32 I = 0; I < RingCount; ++I)
-            if (Slots[I].Item == EDartItem::Empty) Free[Count++] = I;
-
-        if (bBomb)
-        {
-            if (!ensure(Count > 0)) break;
-            const EDartItem Kind = SpawnRandom.FRand() < 0.5f ? EDartItem::BombA : EDartItem::BombB;
-            ShowItem(Free[SpawnRandom.RandRange(0, Count - 1)], Kind, Time, BombSeconds);
-            ++BombsSpawned;
-        }
-        else
-        {
-            NextTargetTime += FMath::Max(0.05, double(TargetSpawnInterval));
-            const double Lifetime = FMath::Max(0.05, double(TargetLifetime));
-            if (Count == 0 || !CanFitTarget(Time + Lifetime)) continue;
-            // Leave a visible gap when possible, instead of replacing a target
-            // on the exact frame it disappears on that same ring.
-            int32 Preferred = 0;
-            for (int32 I = 0; I < Count; ++I)
-            {
-                if (Time == 0 || Slots[Free[I]].ExpiresAt < Time)
-                {
-                    if (Preferred != I) Swap(Free[Preferred], Free[I]);
-                    ++Preferred;
-                }
-            }
-            ShowItem(Free[SpawnRandom.RandRange(0, (Preferred ? Preferred : Count) - 1)], EDartItem::Target, Time, Lifetime);
-        }
+        const FSlot& Slot = Slots[I];
+        if ((Slot.Item == EDartItem::BombA || Slot.Item == EDartItem::BombB) &&
+            (DueBomb != INDEX_NONE || Elapsed >= Slot.SpawnedAt + BombSeconds))
+            TakeItem(static_cast<EDartRing>(I));
     }
-    ExpireItems(Elapsed);
+    if (DueBomb != INDEX_NONE && Elapsed < BombTimes[DueBomb] + BombSeconds)
+    {
+        const EDartItem Kind = SpawnRandom.FRand() < 0.5f ? EDartItem::BombA : EDartItem::BombB;
+        ShowItem(Kind, BombTimes[DueBomb]);
+    }
+
+    // One pending spawn at round start or after a hit. Start the quick-hit clock
+    // when the new target becomes visible, even if a frame crossed the deadline.
+    if (NextTargetTime.IsSet() && Elapsed >= NextTargetTime.GetValue())
+    {
+        NextTargetTime.Reset();
+        ShowItem(EDartItem::Target, Elapsed);
+    }
 }
