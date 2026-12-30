@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "Game6DartGun.generated.h"
 
+class AGame6DartBullet;
 class USceneComponent;
 class UStaticMeshComponent;
 
@@ -32,6 +33,10 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Dart|Gun")
     TObjectPtr<USceneComponent> MuzzlePoint;
 
+    /** Select a child of Game6DartBullet. Leave empty for immediate, mesh-free shots. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Bullet")
+    TSubclassOf<AGame6DartBullet> BulletClass;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dart|Aim", meta=(ClampMin="0.0", Units="s"))
     float AimDuration = 0.08f;
 
@@ -54,7 +59,8 @@ public:
 
     virtual void BeginPlay() override;
 
-    void PlayShot(USceneComponent* AimPoint, double Elapsed, double StunUntil);
+    double PlayShot(USceneComponent* AimPoint, double Elapsed, double StunUntil);
+    AGame6DartBullet* FireBullet(const FVector& Destination, double Elapsed);
     void UpdateFromClock(double Elapsed);
     void ResetPose();
 
@@ -68,6 +74,7 @@ private:
     FQuat StartRotation = FQuat::Identity;
     FVector StartLocation = FVector::ZeroVector;
     double ShotTime = 0;
+    double AimTime = 0;
     double StunTime = 0;
     bool bAnimating = false;
 

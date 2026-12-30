@@ -141,6 +141,15 @@ bool AGame6DartBoard::IsQuickTarget(EDartRing Ring) const
         Clock - Slots[static_cast<int32>(Ring)].SpawnedAt <= QuickHitWindow;
 }
 
+EDartItem AGame6DartBoard::ReserveItem(EDartRing Ring)
+{
+    if (GetItem(Ring) == EDartItem::Empty) return EDartItem::Empty;
+    FSlot& Slot = Slots[static_cast<int32>(Ring)];
+    if (Slot.bReserved) return EDartItem::Empty;
+    Slot.bReserved = true;
+    return Slot.Item;
+}
+
 EDartItem AGame6DartBoard::TakeItem(EDartRing Ring)
 {
     const EDartItem Item = GetItem(Ring);
@@ -224,15 +233,21 @@ void AGame6DartBoard::ShowItem(EDartItem Item, double Time)
 
 void AGame6DartBoard::UpdateItems(double Elapsed)
 {
+    // A bomb that's about to be hit must not expire or be replaced under the bullet.
+    bool bBombInFlight = false;
+    for (const FSlot& Slot : Slots)
+        if (Slot.bReserved && (Slot.Item == EDartItem::BombA || Slot.Item == EDartItem::BombB))
+            bBombInFlight = true;
+
     // Skip missed bomb windows on a slow frame. Only the latest can still be visible.
     int32 DueBomb = INDEX_NONE;
-    while (BombTimes.IsValidIndex(BombsSpawned) && BombTimes[BombsSpawned] <= Elapsed)
+    while (!bBombInFlight && BombTimes.IsValidIndex(BombsSpawned) && BombTimes[BombsSpawned] <= Elapsed)
         DueBomb = BombsSpawned++;
 
     for (int32 I = 0; I < RingCount; ++I)
     {
         const FSlot& Slot = Slots[I];
-        if ((Slot.Item == EDartItem::BombA || Slot.Item == EDartItem::BombB) &&
+        if (!Slot.bReserved && (Slot.Item == EDartItem::BombA || Slot.Item == EDartItem::BombB) &&
             (DueBomb != INDEX_NONE || Elapsed >= Slot.SpawnedAt + BombSeconds))
             TakeItem(static_cast<EDartRing>(I));
     }

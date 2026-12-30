@@ -1,6 +1,8 @@
 #include "Game6DartGun.h"
+#include "Game6DartBullet.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
 
 AGame6DartGun::AGame6DartGun()
 {
@@ -53,9 +55,9 @@ FQuat AGame6DartGun::RotationForDirection(const FVector& WorldDirection) const
     return FQuat::FindBetweenNormals(RestForward, LocalDirection) * RestRotation;
 }
 
-void AGame6DartGun::PlayShot(USceneComponent* AimPoint, double Elapsed, double StunUntil)
+double AGame6DartGun::PlayShot(USceneComponent* AimPoint, double Elapsed, double StunUntil)
 {
-    if (!IsValid(AimPoint)) return;
+    if (!IsValid(AimPoint)) return Elapsed;
 
     // A second key can interrupt a turn or the return stroke without snapping to idle.
     UpdateFromClock(Elapsed);
@@ -64,8 +66,24 @@ void AGame6DartGun::PlayShot(USceneComponent* AimPoint, double Elapsed, double S
     TrackedPoint = AimPoint;
     ShotTime = Elapsed;
     StunTime = FMath::Max(0.0, StunUntil - Elapsed);
+    AimTime = StunTime > 0 && StunDropAngle > 0 ? FMath::Min<double>(AimDuration, StunTime * 0.2) : AimDuration;
     bAnimating = true;
     UpdateFromClock(Elapsed);
+    return ShotTime + AimTime;
+}
+
+AGame6DartBullet* AGame6DartGun::FireBullet(const FVector& Destination, double Elapsed)
+{
+    if (!BulletClass || !IsValid(MuzzlePoint) || !GetWorld()) return nullptr;
+    const FVector Origin = MuzzlePoint->GetComponentLocation();
+    FActorSpawnParameters Params;
+    Params.Owner = this;
+    Params.OverrideLevel = GetLevel();
+    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    auto* Bullet = GetWorld()->SpawnActor<AGame6DartBullet>(BulletClass, Origin, (Destination - Origin).Rotation(), Params);
+    if (!IsValid(Bullet)) return nullptr;
+    Bullet->Launch(Elapsed);
+    return Bullet;
 }
 
 void AGame6DartGun::UpdateFromClock(double Elapsed)
@@ -74,7 +92,7 @@ void AGame6DartGun::UpdateFromClock(double Elapsed)
     const double Age = FMath::Max(0.0, Elapsed - ShotTime);
     const bool bDrop = StunTime > 0 && StunDropAngle > 0;
     // Fit both transitions inside even a short designer-configured stun.
-    const double Aim = bDrop ? FMath::Min<double>(AimDuration, StunTime * 0.2) : AimDuration;
+    const double Aim = AimTime;
     const double HoldEnd = bDrop ? FMath::Min(Aim + ReturnDelay, StunTime * 0.5) : Aim + ReturnDelay;
     const double Return = bDrop ? FMath::Min<double>(ReturnDuration, StunTime * 0.25) : ReturnDuration;
     const double ReturnStart = bDrop ? StunTime - Return : HoldEnd;

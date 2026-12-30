@@ -1,6 +1,8 @@
 #include "Game6DartEntry.h"
+#include "Game6DartBullet.h"
 #include "Game6DartGun.h"
 #include "Game6DartScoreWidget.h"
+#include "Components/SceneComponent.h"
 #include "Engine/World.h"
 
 AGame6DartEntry::AGame6DartEntry()
@@ -19,6 +21,7 @@ void AGame6DartEntry::OnPrepare_Implementation(UArcadeMinigameSession* Run)
 {
     if (!IsValid(Run) || Run != GetSession()) return;
     SetActorTickEnabled(false);
+    ClearShots();
 
     if (!IsValid(DartBoardRef) || DartBoardRef->GetLevel() != GetLevel() || !GetMinigameCamera())
     {
@@ -51,10 +54,25 @@ void AGame6DartEntry::HandleSessionEnd(FArcadeMinigameResult Result)
     HeldDirections = 0;
     StunUntil = 0;
     SetActorTickEnabled(false);
+    ClearShots();
     if (IsValid(DartBoardRef)) DartBoardRef->ClearItems();
     if (auto* Gun = GetLevelGun()) Gun->ResetPose();
     if (auto* Sessions = GetWorld()->GetSubsystem<UArcadeMinigameSubsystem>())
         Sessions->OnSessionEnded.RemoveDynamic(this, &AGame6DartEntry::HandleSessionEnd);
+}
+
+void AGame6DartEntry::ClearShots()
+{
+    AimingShot.Reset();
+    for (const FShot& Shot : InFlight)
+        if (auto* Bullet = Shot.Bullet.Get()) Bullet->Destroy();
+    InFlight.Reset();
+}
+
+void AGame6DartEntry::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    ClearShots();
+    Super::EndPlay(EndPlayReason);
 }
 
 float AGame6DartEntry::GetStunSecondsRemaining() const
@@ -83,6 +101,8 @@ void AGame6DartEntry::HandleDartDirection(UArcadeMinigameSession* Run, FVector2D
     // Still track releases while locked. A held key must never queue a shot for later.
     if (Elapsed >= RoundSeconds || Elapsed < StunUntil) return;
     DartBoardRef->UpdateFromClock(Elapsed);
+    UpdateShots(Elapsed);
+    if (Run != GetSession() || Run->SessionId != ActiveRound || !IsValid(DartBoardRef)) return;
     constexpr EDartRing Rings[] = { EDartRing::W, EDartRing::D, EDartRing::S, EDartRing::A };
     for (int32 I = 0; I < UE_ARRAY_COUNT(Rings); ++I)
     {
@@ -95,19 +115,89 @@ void AGame6DartEntry::HandleDartDirection(UArcadeMinigameSession* Run, FVector2D
 
 void AGame6DartEntry::ShootRing(EDartRing Ring, double Elapsed)
 {
+    // A quick second tap releases the first round from the current muzzle before
+    // the gun turns to the next ring. Never replace an accepted shot.
+    if (AimingShot.IsSet()) LaunchShot(Elapsed);
+    if (!ActiveRound.IsValid() || !IsValid(DartBoardRef)) return;
     const bool bQuick = DartBoardRef->IsQuickTarget(Ring);
-    const EDartItem Item = DartBoardRef->TakeItem(Ring);
+    const EDartItem Item = DartBoardRef->ReserveItem(Ring);
     const bool bBomb = Item == EDartItem::BombA || Item == EDartItem::BombB;
     if (bBomb) StunUntil = Elapsed + FMath::Max(0.1f, BombStunDuration);
-    LastDelta = Item == EDartItem::Target ? (bQuick ? QuickHitScore : NormalHitScore) :
+    const int32 Delta = Item == EDartItem::Target ? (bQuick ? QuickHitScore : NormalHitScore) :
         (bBomb ? 0 : MissScore);
+    FShot Shot{ Ring, Item, Delta };
+    if (auto* Gun = GetLevelGun())
+    {
+        USceneComponent* Point = DartBoardRef->GetEffectPoint(Ring);
+        Shot.FireAt = Gun->PlayShot(Point, Elapsed, StunUntil);
+        if (Gun->BulletClass && IsValid(Point))
+        {
+            AimingShot = Shot;
+            if (Shot.FireAt <= Elapsed) LaunchShot(Elapsed);
+            return;
+        }
+    }
+    // A level without a gun or a bullet class keeps the original instant hit.
+    ResolveShot(Shot, Elapsed);
+}
+
+void AGame6DartEntry::LaunchShot(double Elapsed)
+{
+    FShot Shot = AimingShot.GetValue();
+    AimingShot.Reset();
+    AGame6DartGun* Gun = GetLevelGun();
+    USceneComponent* Point = DartBoardRef->GetEffectPoint(Shot.Ring);
+    if (Gun && IsValid(Point))
+        Shot.Bullet = Gun->FireBullet(Point->GetComponentLocation(), Elapsed);
+    if (!ActiveRound.IsValid())
+    {
+        if (auto* Bullet = Shot.Bullet.Get()) Bullet->Destroy();
+        return;
+    }
+    if (Shot.Bullet.IsValid()) InFlight.Add(Shot);
+    else ResolveShot(Shot, Elapsed);
+}
+
+void AGame6DartEntry::UpdateShots(double Elapsed)
+{
+    // The board and muzzle must already be in this frame's pose before firing.
+    if (auto* Gun = GetLevelGun()) Gun->UpdateFromClock(Elapsed);
+    if (AimingShot.IsSet() && Elapsed >= AimingShot->FireAt) LaunchShot(Elapsed);
+
+    for (int32 I = 0; I < InFlight.Num() && IsValid(DartBoardRef);)
+    {
+        const FShot Shot = InFlight[I];
+        auto* Bullet = Shot.Bullet.Get();
+        USceneComponent* Point = DartBoardRef->GetEffectPoint(Shot.Ring);
+        if (Bullet && IsValid(Point) && !Bullet->Advance(Elapsed, Point->GetComponentLocation()))
+        {
+            ++I;
+            continue;
+        }
+        // Remove before callbacks so cancellation can't settle the same shot twice.
+        InFlight.RemoveAt(I);
+        if (Bullet) Bullet->Destroy();
+        if (!ActiveRound.IsValid()) return;
+        ResolveShot(Shot, Elapsed);
+    }
+}
+
+void AGame6DartEntry::AddScore(int32 Delta)
+{
     // Keep negative scores. Only guard against designer values overflowing the integer.
-    Score = static_cast<int32>(FMath::Clamp<int64>(int64(Score) + LastDelta, MIN_int32, MAX_int32));
+    Score = static_cast<int32>(FMath::Clamp<int64>(int64(Score) + Delta, MIN_int32, MAX_int32));
+}
+
+void AGame6DartEntry::ResolveShot(const FShot& Shot, double Elapsed)
+{
+    if (!IsValid(DartBoardRef)) return;
+    // A shot that missed at key-down cannot remove a later spawn.
+    if (Shot.Item != EDartItem::Empty) DartBoardRef->TakeItem(Shot.Ring);
+    LastDelta = Shot.Delta;
+    AddScore(Shot.Delta);
     FeedbackUntil = Elapsed + 0.65;
     UpdateDisplay(Elapsed);
-    USceneComponent* Point = DartBoardRef->GetEffectPoint(Ring);
-    if (auto* Gun = GetLevelGun()) Gun->PlayShot(Point, Elapsed, StunUntil);
-    OnDartShot(Ring, Item, LastDelta, Point);
+    OnDartShot(Shot.Ring, Shot.Item, Shot.Delta, DartBoardRef->GetEffectPoint(Shot.Ring));
 }
 
 void AGame6DartEntry::UpdateDisplay(double Elapsed)
@@ -140,13 +230,18 @@ void AGame6DartEntry::Tick(float DeltaSeconds)
     }
 
     const double Elapsed = Run->GetElapsedSeconds();
-    UpdateDisplay(Elapsed);
     if (Elapsed >= RoundSeconds)
     {
         SetActorTickEnabled(false);
+        // Shots pressed before the buzzer count even if their animation hasn't ended.
+        for (const FShot& Shot : InFlight) AddScore(Shot.Delta);
+        if (AimingShot.IsSet()) AddScore(AimingShot->Delta);
+        ClearShots();
+        UpdateDisplay(Elapsed);
         Run->Finish(Score, true);
         return;
     }
+    UpdateDisplay(Elapsed);
     DartBoardRef->UpdateFromClock(Elapsed);
-    if (auto* Gun = GetLevelGun()) Gun->UpdateFromClock(Elapsed);
+    UpdateShots(Elapsed);
 }

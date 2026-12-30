@@ -5,6 +5,7 @@
 #include "Game6DartBoard.h"
 #include "Game6DartEntry.generated.h"
 
+class AGame6DartBullet;
 class AGame6DartGun;
 class UFXSystemAsset;
 
@@ -60,8 +61,20 @@ public:
 
     virtual void OnPrepare_Implementation(UArcadeMinigameSession* Run) override;
     virtual void Tick(float DeltaSeconds) override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+    struct FShot
+    {
+        EDartRing Ring;
+        EDartItem Item;
+        int32 Delta;
+        double FireAt = 0;
+        TWeakObjectPtr<AGame6DartBullet> Bullet;
+    };
+
+    TOptional<FShot> AimingShot;
+    TArray<FShot> InFlight;
     FGuid ActiveRound;
     uint8 HeldDirections = 0;
     double FeedbackUntil = 0;
@@ -70,6 +83,11 @@ private:
 
     AGame6DartGun* GetLevelGun() const;
     void ShootRing(EDartRing Ring, double Elapsed);
+    void LaunchShot(double Elapsed);
+    void UpdateShots(double Elapsed);
+    void ResolveShot(const FShot& Shot, double Elapsed);
+    void AddScore(int32 Delta);
+    void ClearShots();
     void UpdateDisplay(double Elapsed);
 
     UFUNCTION()

@@ -90,6 +90,9 @@ public:
     UFUNCTION(BlueprintPure, Category="Dart|Round")
     bool IsQuickTarget(EDartRing Ring) const;
 
+    /** Lock a hit until impact. Subsequent shots at the same item count as misses. */
+    EDartItem ReserveItem(EDartRing Ring);
+
     /** Only taking a target schedules the next one. The caller advances the board clock first. */
     EDartItem TakeItem(EDartRing Ring);
     USceneComponent* GetEffectPoint(EDartRing Ring) const;
@@ -157,6 +160,7 @@ private:
     {
         EDartItem Item = EDartItem::Empty;
         double SpawnedAt = 0;
+        bool bReserved = false;
     };
 
     static constexpr int32 RingCount = 4;
