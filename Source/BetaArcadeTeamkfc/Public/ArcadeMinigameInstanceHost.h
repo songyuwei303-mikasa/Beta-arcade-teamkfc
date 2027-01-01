@@ -7,6 +7,9 @@
 
 class ULevelStreamingDynamic;
 class UArcadeInputSubsystem;
+class UArcadeMinigameDefinition;
+
+enum class EArcadeInstanceLayout : uint8 { Board, PracticeSplit, PracticeFullscreen };
 
 UENUM(BlueprintType)
 enum class EArcadeInstanceState : uint8 { Idle, Loading, Preparing, Running, Closing, Unloading };
@@ -39,6 +42,9 @@ public:
 
     /** True means accepted, not finished loading. Observe State / OnLoadFailed / OnInstanceEnded. */
     UFUNCTION(BlueprintCallable, Category="Arcade|Instance") bool StartMinigame();
+    /** Native per-request layout. Never change the serialized board settings to play from the menu. */
+    bool StartFromMenu(const UArcadeMinigameDefinition& Game, bool bFullscreen);
+    EArcadeInstanceLayout GetActiveLayout() const { return ActiveLayout; }
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Arcade|Instance") EArcadeInstanceState State = EArcadeInstanceState::Idle;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Arcade|Instance") TObjectPtr<UArcadeMinigameSession> ActiveRun;
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Arcade|Instance") TObjectPtr<AArcadeMinigameEntry> ActiveEntry;
@@ -61,7 +67,9 @@ private:
     double PhaseStarted = 0;
     bool bFirstTick = true;
     bool bEndingPlay = false;
-    bool StartWithInput(UArcadeInputSubsystem* Router);
+    EArcadeInstanceLayout ActiveLayout = EArcadeInstanceLayout::Board;
+    double PracticeTimeLimitSeconds = 0;
+    bool StartWithInput(UArcadeInputSubsystem* Router, const UArcadeMinigameDefinition* PracticeGame = nullptr, bool bFullscreen = false);
     void PrepareLoadedLevel();
     void Fail(const FString& Message);
     void BeginUnload();

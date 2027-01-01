@@ -5,85 +5,135 @@
 
 void UArcadeMenuWidget::SetNavigationButtons(const TArray<UButton*>& Buttons)
 {
+    for (UButton* Button : NavigationButtons)
+    {
+        if (!IsValid(Button)) continue;
+        Button->OnHovered.RemoveDynamic(this, &ThisClass::SelectHoveredButton);
+        Button->OnPressed.RemoveDynamic(this, &ThisClass::SelectHoveredButton);
+        Button->SetBackgroundColor(IdleColor);
+    }
     NavigationButtons.Reset();
-    for (auto* Button : Buttons) if (IsValid(Button)) NavigationButtons.AddUnique(Button);
-    for (int32 I = 0; I < 2; ++I) { Selection[I] = -1; NavigationStep[I] = 0; MoveSelection(I, 1); }
+    for (UButton* Button : Buttons)
+    {
+        if (!IsValid(Button) || NavigationButtons.Contains(Button)) continue;
+        NavigationButtons.Add(Button);
+        Button->OnHovered.AddDynamic(this, &ThisClass::SelectHoveredButton);
+        Button->OnPressed.AddDynamic(this, &ThisClass::SelectHoveredButton);
+        Button->SetBackgroundColor(IdleColor);
+    }
+    Selection = INDEX_NONE;
+    NavigationStep[0] = NavigationStep[1] = RepeatStep = 0;
+    MoveSelection(INDEX_NONE, 1);
 }
-int32 UArcadeMenuWidget::GetSelectedButton(int32 Seat) const { return Seat >= 0 && Seat < 2 ? Selection[Seat] : INDEX_NONE; }
+
+int32 UArcadeMenuWidget::GetSelectedButton(int32 Seat) const
+{
+    return Seat == 0 || Seat == 1 ? Selection : INDEX_NONE;
+}
+
+bool UArcadeMenuWidget::CanSelect(int32 Index) const
+{
+    if (!NavigationButtons.IsValidIndex(Index)) return false;
+    const UButton* B = NavigationButtons[Index];
+    if (!IsValid(B) || !B->GetIsEnabled()) return false;
+    // A list can be supplied before the underlying Slate buttons have been constructed.
+    const ESlateVisibility ButtonVisibility = B->GetVisibility();
+    return ButtonVisibility != ESlateVisibility::Collapsed && ButtonVisibility != ESlateVisibility::Hidden;
+}
+
+void UArcadeMenuWidget::SelectButton(int32 Seat, int32 Index)
+{
+    if (Selection == Index) return;
+    if (NavigationButtons.IsValidIndex(Selection) && IsValid(NavigationButtons[Selection]))
+        NavigationButtons[Selection]->SetBackgroundColor(IdleColor);
+    Selection = Index;
+    if (NavigationButtons.IsValidIndex(Selection)) NavigationButtons[Selection]->SetBackgroundColor(SelectedColor);
+    OnSelectionChanged(Seat, Selection);
+}
+
+void UArcadeMenuWidget::SelectHoveredButton()
+{
+    // Event-driven, so a stationary pointer cannot override subsequent controller navigation.
+    for (int32 I = 0; I < NavigationButtons.Num(); ++I)
+        if (CanSelect(I) && NavigationButtons[I]->IsHovered())
+        {
+            SelectButton(INDEX_NONE, I);
+            return;
+        }
+}
 
 void UArcadeMenuWidget::MoveSelection(int32 Seat, int32 Step)
 {
     const int32 Count = NavigationButtons.Num();
-    if (!Count) return;
-    int32 Candidate = Selection[Seat];
+    int32 Candidate = Selection == INDEX_NONE && Step < 0 ? 0 : Selection;
     for (int32 I = 0; I < Count; ++I)
     {
         Candidate = (Candidate + Step + Count) % Count;
-        auto* B = NavigationButtons[Candidate].Get();
-        if (IsValid(B) && B->GetIsEnabled() && B->IsVisible())
+        if (CanSelect(Candidate))
         {
-            Selection[Seat] = Candidate;
-            UpdateHighlights();
-            OnSelectionChanged(Seat, Candidate);
+            SelectButton(Seat, Candidate);
             return;
         }
     }
-    Selection[Seat] = INDEX_NONE;
-    UpdateHighlights();
+    SelectButton(Seat, INDEX_NONE);
 }
-void UArcadeMenuWidget::UpdateHighlights()
+
+void UArcadeMenuWidget::ResolveDirection(int32 Seat, bool bMove)
 {
-    for (int32 I = 0; I < NavigationButtons.Num(); ++I)
-    {
-        const bool P1 = Selection[0] == I, P2 = Selection[1] == I;
-        NavigationButtons[I]->SetBackgroundColor(P1 && P2 ? FLinearColor(0.6f, 0.4f, 1.f) :
-            P1 ? FLinearColor(0.1f, 0.6f, 1.f) : P2 ? FLinearColor(1.f, 0.5f, 0.1f) : FLinearColor(0.2f, 0.2f, 0.25f));
-    }
+    // Two matching directions share a single repeat timer. Opposite directions pause it.
+    const int32 Step = FMath::Clamp(NavigationStep[0] + NavigationStep[1], -1, 1);
+    if (RepeatStep == Step) return;
+    RepeatStep = Step;
+    RepeatRemaining = 0.4f;
+    if (bMove && Step != 0) MoveSelection(Seat, Step);
 }
+
 void UArcadeMenuWidget::ArcadeDirection_Implementation(int32 Seat, FVector2D Direction)
 {
     if (Seat < 0 || Seat > 1) return;
-    const float Axis = FMath::Abs(Direction.Y) >= FMath::Abs(Direction.X) ? -Direction.Y : Direction.X;
-    const int32 Step = FMath::Abs(Axis) > 0.5f ? (Axis > 0 ? 1 : -1) : 0;
-    if (Step != NavigationStep[Seat])
-    {
-        NavigationStep[Seat] = Step;
-        RepeatRemaining[Seat] = 0.4f;
-        if (Step) MoveSelection(Seat, Step);
-    }
+    const double Axis = FMath::Abs(Direction.Y) >= FMath::Abs(Direction.X) ? -Direction.Y : Direction.X;
+    NavigationStep[Seat] = FMath::Abs(Axis) > 0.5 ? (Axis > 0 ? 1 : -1) : 0;
+    ResolveDirection(Seat, NavigationStep[Seat] != 0);
 }
+
 void UArcadeMenuWidget::ArcadeButton_Implementation(int32 Seat, EArcadeInputAction Action, bool bPressed)
 {
-    if (Seat < 0 || Seat > 1 || !bPressed) return;
+    if (Seat < 0 || Seat > 1) return;
+    bool* Down = Action == EArcadeInputAction::Exit ? ExitDown : ConfirmDown;
+    const bool bAlreadyDown = Down[0] || Down[1];
+    Down[Seat] = bPressed;
+    if (!bPressed || bAlreadyDown) return;
     if (Action == EArcadeInputAction::Exit) { OnMenuExit(Seat); return; }
-    if (NavigationButtons.IsValidIndex(Selection[Seat]))
-    {
-        auto* Button = NavigationButtons[Selection[Seat]].Get();
-        if (IsValid(Button) && Button->GetIsEnabled() && Button->IsVisible()) Button->OnClicked.Broadcast();
-    }
+    if (CanSelect(Selection)) NavigationButtons[Selection]->OnClicked.Broadcast();
 }
+
 void UArcadeMenuWidget::ArcadeInputCancelled_Implementation(int32 Seat)
 {
-    if (Seat >= 0 && Seat < 2) { NavigationStep[Seat] = 0; RepeatRemaining[Seat] = 0.f; }
+    if (Seat < 0 || Seat > 1) return;
+    NavigationStep[Seat] = 0;
+    ConfirmDown[Seat] = ExitDown[Seat] = false;
+    ResolveDirection(Seat, false);
 }
+
 void UArcadeMenuWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 {
     Super::NativeTick(Geometry, DeltaSeconds);
+    if (NavigationButtons.IsEmpty()) return;
+    if (!CanSelect(Selection)) MoveSelection(INDEX_NONE, 1);
+    if (!RepeatStep) return;
     auto* Input = GetGameInstance() ? GetGameInstance()->GetSubsystem<UArcadeInputSubsystem>() : nullptr;
-    for (int32 I = 0; I < 2; ++I)
+    const int32 Seat = NavigationStep[0] == RepeatStep ? 0 : 1;
+    if (!Input || !Input->CanProcessInput() || Input->GetInputReceiver(Seat) != this) return;
+    if ((RepeatRemaining -= DeltaSeconds) <= 0.f)
     {
-        if (!Input || !Input->CanProcessInput() || Input->GetInputReceiver(I) != this) continue;
-        if (NavigationStep[I] && (RepeatRemaining[I] -= DeltaSeconds) <= 0.f)
-        {
-            MoveSelection(I, NavigationStep[I]);
-            RepeatRemaining[I] = 0.12f;
-        }
+        RepeatRemaining = 0.12f;
+        MoveSelection(Seat, RepeatStep);
     }
 }
+
 void UArcadeMenuWidget::NativeDestruct()
 {
     if (auto* GI = GetGameInstance()) if (auto* Input = GI->GetSubsystem<UArcadeInputSubsystem>())
         for (int32 I = 0; I < 2; ++I) if (Input->GetInputReceiver(I) == this) Input->SetInputReceiver(I, nullptr);
     Super::NativeDestruct();
 }
-

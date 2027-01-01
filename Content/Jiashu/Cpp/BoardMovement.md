@@ -1,8 +1,28 @@
-# 正式关卡：双席位移动基础版
+# 正式关卡：双席位移动与角色外观
+
+## L_Main 双人角色（2027-01-01）
+
+打开 `/Game/Jiashu/Levels/L_Main`，PIE 玩家数保持 1，进入本地双人对局。GameMode 仍按 `Seat0`、`Seat1` 创建两份 `/Game/Jiashu/CharacterBP/BP_ArcadeBoardCharacter`。默认 P1 天使、P2 小恶魔。选角页可用左右方向手选，左侧是小恶魔，右侧是天使，双方确认后开局。点击各自玩家卡片可按默认分配选人，再分别点击确认。
+
+| 蓝图 Class Defaults 中的 Appearance 属性 | 资产 |
+| --- | --- |
+| Angel Mesh | `/Game/Rao/MODEL/ANI_01` |
+| Demon Mesh | `/Game/Animations/Player_Demon_RIG/demon-RIG` |
+| Board Locomotion | `/Game/Jiashu/CharacterBP/BS_BoardLocomotion` |
+
+- `InitializeSeat` 设置默认外观。菜单通过 `ArcadeBoardRound.SetAngelSeat` 互换两人的外观。席位、输入、箭头颜色和格子归属保持原值。要追加外观表现，可实现 `On Appearance Assigned`，不要在 BeginPlay 根据席位写死模型。
+- 蓝图已清空并隐藏 `PlaceholderBody`。内置 Mesh 的位置 Z 为 -88，Yaw 为 -90°，等比缩放 1.55。两个模型局部正 Y 朝前。碰撞沿用胶囊，Mesh 为 NoCollision。
+- 两个模型的 Skeleton 资产不同，当前两段动作使用的 69 条骨骼轨道可共用。各自的动画实例按实际水平速度与 Max Walk Speed 的比值更新混合空间，0 为临时待机 `angle-Hold02`，100 为 `angle-run`。用已校正方向的序列，重新导入原始 FBX 后要再检查朝向。
+- **替换待机**时打开 `BS_BoardLocomotion`，只替换横轴 0 处的动画并保存，保留 100 处的跑动。新动作需适配当前骨架，尤其注意仅单个模型具备的装饰骨骼。无需重建角色蓝图或重新布置关卡。
+- 在 `L_Main -game` 下运行 `Arcade.Board.AppearanceRuntime`，检查外观、独立移动、转向、骨骼姿势与停稳。菜单的手动互换路径另见 `Arcade.UI.MenuRuntime`。
+
+## 早期搭建记录
+
+以下是 2026 年初次搭建时的说明。现有地图、蓝图和选角已接入，外观与动画配置以上节为准。
 
 本阶段按用户确认实现类似胡闹厨房的自由连续移动、固定俯视共享相机和场景碰撞，用户已确认双人移动与输入阶段性测试通过。小游戏会话、动态实例和画中画分别见 [MinigameSession.md](MinigameSession.md)、[DynamicMinigameInstances.md](DynamicMinigameInstances.md)、[MinigamePresentation.md](MinigamePresentation.md)。格子交互和正式菜单页面仍未实现。
 
-## L_Main 编辑器配置（需要手动完成）
+## L_Main 编辑器配置（已完成）
 
 以下是首次配置步骤。2026-10-20 用户已完成地图接入并验收双人移动，不需要重新搭建；本次小游戏代码未修改任何 `.umap`。
 
@@ -15,9 +35,9 @@
 5. 保存地图，PIE Number of Players 保持 **1**，使用 Play，不用 Simulate。项目已关闭分屏。编辑器启动地图如需改成 L_Main，可在 Maps & Modes 中单独设置。
 6. `L_TestingLevel` 的 World Settings → GameMode Override 明确设为 `ArcadeInputDemoGameMode`，保存。这是独立输入面板入口；项目默认现为正式 GameMode，不能再依赖默认值进入 Demo。
 
-默认角色使用引擎 Cube 占位模型与 P1/P2 彩色标签。**换模、动画、移动数值应全部在蓝图完成，不要为此改 C++。** 详细步骤见下文「角色外观、动画与数值（纯蓝图）」。
+原生角色保留 Cube 备用。正式角色蓝图已换成双人骨骼模型，P1/P2 彩色标签保留。
 
-## 角色外观、动画与数值（纯蓝图）
+## 早期纯蓝图配置参考
 
 更新日期：2026-10-20。结论：**当前源码已足够支持正式角色外观与移动手感调参，无需修改程序。** Codex / 其他代理接手时，优先按本节做编辑器资产；不要为换模或改速度去改 `ArcadeBoardCharacter` / `ArcadeBoardGameMode`，除非用户明确要求新能力（例如公共冲刺、格点吸附）。
 

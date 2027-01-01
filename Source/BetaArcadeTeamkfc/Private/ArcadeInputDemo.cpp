@@ -26,9 +26,9 @@ TSharedRef<SWidget> UArcadeInputDemoWidget::RebuildWidget()
         return Label;
     };
     AddText(TEXT("ARCADE / INPUT WORKBENCH"), 28);
-    AddText(TEXT("P1: blue   P2: orange   Both: purple\nMouse clicks UI only. Move mouse to reveal cursor (3s idle timeout)."), 16);
+    AddText(TEXT("P1 + P2: shared blue selection\nMouse clicks UI only. Move mouse to reveal cursor (3s idle timeout)."), 16);
     Status = AddText(TEXT("Connecting inputs..."), 20);
-    AddText(TEXT("Keyboard 1: WASD / Space / Escape\nKeyboard 2: Arrows / Enter or Numpad 0 / Delete\nXbox: Left stick or D-pad / A or X / B\nPlayStation: Left stick or D-pad / Cross or Square / Circle\nDirection navigates; Confirm clicks. Shift+F1 releases PIE focus."), 16);
+    AddText(TEXT("Default keyboard 1: WASD / Space / Escape\nDefault keyboard 2: Arrows / Enter or Numpad 0 / Delete\nXbox: Left stick or D-pad / A or X / B\nPlayStation: Left stick or D-pad / Cross or Square / Circle\nDirection navigates. Confirm clicks. Shift+F1 releases PIE focus."), 16);
     TArray<UButton*> Buttons;
     auto AddButton = [&](const FString& Text)
     {

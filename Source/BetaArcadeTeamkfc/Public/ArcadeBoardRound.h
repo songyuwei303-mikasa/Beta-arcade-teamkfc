@@ -6,10 +6,12 @@
 class AArcadeBoardCell;
 class AArcadeBoardCharacter;
 class AArcadeMinigameInstanceHost;
+class UArcadeMinigameDefinition;
 UENUM(BlueprintType)
 enum class EArcadeFlowState : uint8 { MainMenu, Playing, Ending, Results };
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FArcadeFlowChanged, EArcadeFlowState, State);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FArcadeMatchFinished, int32, WinnerSeat);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FArcadePracticeFinished, int32, Seat, FArcadeMinigameResult, Result, FString, Error);
 
 /** Map-scoped application/round flow. Loading the world never starts a match. */
 UCLASS(Blueprintable)
@@ -42,6 +44,18 @@ public:
     /** Explicit system/menu action, never bound to minigame Exit. Asynchronous cleanup to MainMenu. */
     UFUNCTION(BlueprintCallable, Category="Arcade|Flow") bool ReturnToMainMenu();
     UFUNCTION(BlueprintPure, Category="Arcade|Flow") bool CanStartNewRound() const;
+    static constexpr int32 DefaultAngelSeat = 0;
+    /** Cosmetic choice independent of input ownership, and preserved when a match restarts. */
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Arcade|Flow") int32 AngelSeat = DefaultAngelSeat;
+    UFUNCTION(BlueprintCallable, Category="Arcade|Flow") bool SetAngelSeat(int32 Seat);
+    /** Menu-only additions. Changing this list never changes the pools used to allocate the board. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Arcade|Practice") TArray<TObjectPtr<UArcadeMinigameDefinition>> AdditionalPracticeGames;
+    UFUNCTION(BlueprintPure, Category="Arcade|Practice") TArray<UArcadeMinigameDefinition*> GetPracticeGames() const;
+    /** Launch one independent session from MainMenu. Fullscreen reserves the entire viewport. */
+    UFUNCTION(BlueprintCallable, Category="Arcade|Practice") bool StartPractice(int32 Seat, UArcadeMinigameDefinition* Game, bool bFullscreen = false);
+    UFUNCTION(BlueprintPure, Category="Arcade|Practice") bool IsPracticing(int32 Seat) const;
+    /** Once per practice after unload. Immediate validation failures instead return false and LastError. */
+    UPROPERTY(BlueprintAssignable, Category="Arcade|Practice") FArcadePracticeFinished OnPracticeFinished;
     UFUNCTION(BlueprintPure, Category="Arcade|Board") AArcadeBoardCell* GetCellAt(int32 Row, int32 Column) const;
     UFUNCTION(BlueprintCallable, Category="Arcade|Board") bool TryStartChallenge(AArcadeBoardCell* Cell, AArcadeBoardCharacter* Character);
     UFUNCTION(BlueprintPure, Category="Arcade|Board") AArcadeBoardCell* GetChallengedCell(int32 Seat) const;
@@ -49,6 +63,9 @@ public:
 private:
     friend struct FArcadeFlowTestAccess;
     UPROPERTY(Transient) TArray<TObjectPtr<AArcadeBoardCell>> PendingCells;
+    // Distinct from PendingCells. Keep the outcome until the host has released its frame and level.
+    TOptional<FArcadeMinigameResult> PracticeResults[2];
+    void CheckPracticeCleanup(int32 Seat);
     /** Immutable board topology for the active round. Row * 3 + Column. */
     UPROPERTY(Transient) TArray<TObjectPtr<AArcadeBoardCell>> RoundGrid;
     bool bConfigured = false;

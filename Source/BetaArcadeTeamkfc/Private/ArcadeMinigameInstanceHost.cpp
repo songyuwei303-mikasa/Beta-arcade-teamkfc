@@ -1,4 +1,5 @@
 #include "ArcadeMinigameInstanceHost.h"
+#include "ArcadeMinigameCatalog.h"
 #include "ArcadeInputSubsystem.h"
 #include "ArcadeBoardGameMode.h"
 #include "ArcadeBoardCharacter.h"
@@ -24,13 +25,20 @@ bool AArcadeMinigameInstanceHost::StartMinigame()
     return StartWithInput(GI ? GI->GetSubsystem<UArcadeInputSubsystem>() : nullptr);
 }
 
-bool AArcadeMinigameInstanceHost::StartWithInput(UArcadeInputSubsystem* Router)
+bool AArcadeMinigameInstanceHost::StartFromMenu(const UArcadeMinigameDefinition& Game, bool bFullscreen)
+{
+    auto* GI = GetGameInstance();
+    return StartWithInput(GI ? GI->GetSubsystem<UArcadeInputSubsystem>() : nullptr, &Game, bFullscreen);
+}
+
+bool AArcadeMinigameInstanceHost::StartWithInput(UArcadeInputSubsystem* Router, const UArcadeMinigameDefinition* PracticeGame, bool bFullscreen)
 {
     if (bEndingPlay || !HasActorBegunPlay() || GetWorld()->bIsTearingDown || State != EArcadeInstanceState::Idle)
         return false;
     LastError.Reset();
     auto* Sessions = GetWorld()->GetSubsystem<UArcadeMinigameSubsystem>();
-    if (Seat < 0 || Seat > 1 || MinigameMap.IsNull() || !Router || !Sessions ||
+    const TSoftObjectPtr<UWorld> SourceMap = PracticeGame ? PracticeGame->Map : MinigameMap;
+    if (Seat < 0 || Seat > 1 || SourceMap.IsNull() || !Router || !Sessions ||
         Sessions->GetSession(Seat) || InstanceLocation.ContainsNaN())
     {
         LastError = TEXT("Invalid seat/map/input, or seat already has a session.");
@@ -45,6 +53,9 @@ bool AArcadeMinigameInstanceHost::StartWithInput(UArcadeInputSubsystem* Router)
             return false;
         }
     ActiveSeat = Seat;
+    ActiveLayout = !PracticeGame ? EArcadeInstanceLayout::Board :
+        (bFullscreen ? EArcadeInstanceLayout::PracticeFullscreen : EArcadeInstanceLayout::PracticeSplit);
+    PracticeTimeLimitSeconds = PracticeGame ? PracticeGame->MaxCompletionSeconds : 0;
     Input = Router;
     PreviousReceiver = Router->GetInputReceiver(ActiveSeat);
     State = EArcadeInstanceState::Loading;
@@ -53,14 +64,14 @@ bool AArcadeMinigameInstanceHost::StartWithInput(UArcadeInputSubsystem* Router)
     if (bEndingPlay || GetWorld()->bIsTearingDown) return false;
     bool bAccepted = false;
     StreamingLevel = ULevelStreamingDynamic::LoadLevelInstanceBySoftObjectPtr(
-        this, MinigameMap, InstanceLocation, FRotator::ZeroRotator, bAccepted);
+        this, SourceMap, InstanceLocation, FRotator::ZeroRotator, bAccepted);
     if (!bAccepted || !StreamingLevel)
     {
         Fail(TEXT("Level instance request failed. Check map asset and packaging settings."));
         return false;
     }
     UE_LOG(LogArcadeInstance, Log, TEXT("Seat %d loading %s at %s"), ActiveSeat,
-        *MinigameMap.ToSoftObjectPath().ToString(), *InstanceLocation.ToString());
+        *SourceMap.ToSoftObjectPath().ToString(), *InstanceLocation.ToString());
     return true;
 }
 
@@ -115,6 +126,7 @@ void AArcadeMinigameInstanceHost::Tick(float DeltaSeconds)
             StreamingLevel = nullptr;
             ActiveEntry = nullptr;
             ActiveRun = nullptr;
+            ActiveLayout = EArcadeInstanceLayout::Board;
             State = EArcadeInstanceState::Idle;
             UE_LOG(LogArcadeInstance, Log, TEXT("Seat %d instance unloaded; ready for reuse."), ActiveSeat);
             ActiveSeat = INDEX_NONE;
@@ -131,8 +143,9 @@ void AArcadeMinigameInstanceHost::Tick(float DeltaSeconds)
     if (State == EArcadeInstanceState::Preparing || State == EArcadeInstanceState::Running)
     {
         if (!ActiveRun) { Fail(TEXT("Missing session.")); return; }
-        if (ActiveRun->State == EArcadeMinigameState::Running && CompletionTimeLimitSeconds > 0 &&
-            ActiveRun->GetElapsedSeconds() > CompletionTimeLimitSeconds) ActiveRun->Finish(0, false);
+        const double Limit = ActiveLayout == EArcadeInstanceLayout::Board ? CompletionTimeLimitSeconds : PracticeTimeLimitSeconds;
+        if (ActiveRun->State == EArcadeMinigameState::Running && Limit > 0 &&
+            ActiveRun->GetElapsedSeconds() > Limit) ActiveRun->Finish(0, false);
         if (ActiveRun->State == EArcadeMinigameState::Ended)
         {
             if (IsValid(Presentation))
@@ -155,7 +168,10 @@ void AArcadeMinigameInstanceHost::Tick(float DeltaSeconds)
                     if (!Presentation)
                     {
                         Presentation = GetWorld()->SpawnActor<AArcadeMinigamePresentation>();
-                        if (!Presentation || !Presentation->Initialize(ActiveEntry, ActiveSeat, PresentationSettings))
+                        FArcadePresentationSettings View = PresentationSettings;
+                        View.bPracticeSplitLayout = ActiveLayout == EArcadeInstanceLayout::PracticeSplit;
+                        if (!Presentation || !Presentation->Initialize(ActiveEntry, ActiveSeat, View,
+                            ActiveLayout == EArcadeInstanceLayout::PracticeFullscreen))
                         { Fail(TEXT("Presentation setup failed. Check instance camera, frame widget names and resolution aspect ratio.")); return; }
                     }
                     if (!Presentation->IsReady())

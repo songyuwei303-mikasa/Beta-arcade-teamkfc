@@ -6,11 +6,15 @@
 #include "ArcadeInputSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
+#include "UObject/ConstructorHelpers.h"
 
 AArcadeBoardRound::AArcadeBoardRound()
 {
     PrimaryActorTick.bCanEverTick = true;
     PendingCells.SetNum(2);
+    // Sheep has its own definition, but isn't in the current default board pool.
+    static ConstructorHelpers::FObjectFinder<UArcadeMinigameDefinition> Sheep(TEXT("/Game/Jiashu/Board/DA_Sheep.DA_Sheep"));
+    if (Sheep.Succeeded()) AdditionalPracticeGames.Add(Sheep.Object);
 }
 AArcadeMinigameInstanceHost* AArcadeBoardRound::Host(int32 Seat) const
 { return Seat == 0 ? Seat0Host.Get() : Seat == 1 ? Seat1Host.Get() : nullptr; }
@@ -66,9 +70,85 @@ bool AArcadeBoardRound::CanStartNewRound() const
     if (!bConfigured || GetWorld()->bIsTearingDown ||
         (FlowState != EArcadeFlowState::MainMenu && FlowState != EArcadeFlowState::Results)) return false;
     for (int32 Seat = 0; Seat < 2; ++Seat)
-        if (!IsValid(Host(Seat)) || Host(Seat)->State != EArcadeInstanceState::Idle || PendingCells[Seat]) return false;
+        if (!IsValid(Host(Seat)) || Host(Seat)->State != EArcadeInstanceState::Idle || PendingCells[Seat] || IsPracticing(Seat)) return false;
     return true;
 }
+
+bool AArcadeBoardRound::SetAngelSeat(int32 Seat)
+{
+    if (Seat < 0 || Seat > 1 || bMutating || FlowState != EArcadeFlowState::MainMenu) return false;
+    if (IsPracticing(0) || IsPracticing(1)) return AngelSeat == Seat;
+    auto* Board = Cast<AArcadeBoardGameMode>(GetWorld()->GetAuthGameMode());
+    if (!Board || !Board->AreBoardCharactersReady()) return false;
+    if (Seat != AngelSeat)
+    {
+        TGuardValue<bool> Guard(bMutating, true);
+        AngelSeat = Seat;
+        Board->GetSeatCharacter(0)->SetAngelAppearance(Seat == 0);
+        Board->GetSeatCharacter(1)->SetAngelAppearance(Seat == 1);
+    }
+    return true;
+}
+
+TArray<UArcadeMinigameDefinition*> AArcadeBoardRound::GetPracticeGames() const
+{
+    TArray<UArcadeMinigameDefinition*> Games;
+    TSet<FSoftObjectPath> Maps;
+    TSet<UArcadeMinigamePool*> Pools;
+    auto AddGame = [&](UArcadeMinigameDefinition* Game)
+    {
+        if (!IsValid(Game) || Game->Map.IsNull() || Maps.Contains(Game->Map.ToSoftObjectPath())) return;
+        Maps.Add(Game->Map.ToSoftObjectPath());
+        Games.Add(Game);
+    };
+    for (const AArcadeBoardCell* Cell : Cells)
+    {
+        if (!IsValid(Cell) || !IsValid(Cell->Pool) || Pools.Contains(Cell->Pool.Get())) continue;
+        Pools.Add(Cell->Pool.Get());
+        for (UArcadeMinigameDefinition* Game : Cell->Pool->Games) AddGame(Game);
+    }
+    for (UArcadeMinigameDefinition* Game : AdditionalPracticeGames) AddGame(Game);
+    return Games;
+}
+
+bool AArcadeBoardRound::IsPracticing(int32 Seat) const
+{
+    return Seat >= 0 && Seat < 2 && PracticeResults[Seat].IsSet();
+}
+
+bool AArcadeBoardRound::StartPractice(int32 Seat, UArcadeMinigameDefinition* Game, bool bFullscreen)
+{
+    auto* Instance = Host(Seat);
+    if (bMutating || !bConfigured || FlowState != EArcadeFlowState::MainMenu || GetWorld()->bIsTearingDown ||
+        !IsValid(Instance) || Instance->State != EArcadeInstanceState::Idle || IsPracticing(Seat))
+        return Reject(TEXT("Practice requires an idle player at the main menu."));
+    const auto* Other = Host(1 - Seat);
+    if (IsValid(Other) && Other->State != EArcadeInstanceState::Idle &&
+        (bFullscreen || Other->GetActiveLayout() != EArcadeInstanceLayout::PracticeSplit))
+        return Reject(TEXT("Wait for the other game to close before switching modes."));
+    if (!IsValid(Game) || !GetPracticeGames().Contains(Game))
+        return Reject(TEXT("Choose a game from the practice list."));
+
+    TGuardValue<bool> Guard(bMutating, true);
+    LastError.Reset();
+    PracticeResults[Seat].Emplace().Seat = Seat;
+    if (Instance->StartFromMenu(*Game, bFullscreen)) return true;
+    // Some failed streaming requests still have a pending unload. Keep these seats reserved.
+    if (Instance->State == EArcadeInstanceState::Idle) PracticeResults[Seat].Reset();
+    return Reject(Instance->LastError.IsEmpty() ? TEXT("Could not start practice.") : Instance->LastError);
+}
+
+void AArcadeBoardRound::CheckPracticeCleanup(int32 Seat)
+{
+    if (!IsPracticing(Seat)) return;
+    const auto* Instance = Host(Seat);
+    if (IsValid(Instance) && Instance->State != EArcadeInstanceState::Idle) return;
+    const auto Result = PracticeResults[Seat].GetValue();
+    PracticeResults[Seat].Reset();
+    const FString Error = IsValid(Instance) ? Instance->LastError : TEXT("Practice host was removed.");
+    OnPracticeFinished.Broadcast(Seat, Result, Error);
+}
+
 void AArcadeBoardRound::SetFlow(EArcadeFlowState State)
 {
     FlowState = State;
@@ -205,6 +285,13 @@ bool AArcadeBoardRound::TryStartChallenge(AArcadeBoardCell* Cell, AArcadeBoardCh
 }
 void AArcadeBoardRound::HandleEnded(FArcadeMinigameResult Result)
 {
+    if (IsPracticing(Result.Seat))
+    {
+        const auto* Instance = Host(Result.Seat);
+        if (IsValid(Instance) && Instance->ActiveRun && Instance->ActiveRun->SessionId == Result.SessionId)
+            PracticeResults[Result.Seat] = Result;
+        return;
+    }
     if (FlowState != EArcadeFlowState::Playing || bMutating) return;
     TGuardValue<bool> Guard(bMutating, true);
     auto* Instance = Host(Result.Seat);
@@ -218,6 +305,7 @@ void AArcadeBoardRound::HandleError0(FString Message) { HandleError(0, Message);
 void AArcadeBoardRound::HandleError1(FString Message) { HandleError(1, Message); }
 void AArcadeBoardRound::HandleError(int32 Seat, const FString& Message)
 {
+    if (IsPracticing(Seat)) { LastError = Message; return; }
     auto* Cell = GetChallengedCell(Seat);
     PendingCells[Seat] = nullptr;
     LastError = Message;
@@ -228,6 +316,11 @@ void AArcadeBoardRound::HandleError(int32 Seat, const FString& Message)
 void AArcadeBoardRound::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (FlowState == EArcadeFlowState::MainMenu)
+    {
+        for (int32 Seat = 0; Seat < 2; ++Seat) CheckPracticeCleanup(Seat);
+        return;
+    }
     if (FlowState == EArcadeFlowState::Ending)
     {
         TGuardValue<bool> Guard(bMutating, true);
@@ -255,7 +348,7 @@ void AArcadeBoardRound::EndPlay(const EEndPlayReason::Type Reason)
         {
             Instance->OnInstanceEnded.RemoveAll(this);
             Instance->OnLoadFailed.RemoveAll(this);
-            if (bOwnHost[Seat] || PendingCells[Seat]) Instance->Destroy();
+            if (bOwnHost[Seat] || PendingCells[Seat] || IsPracticing(Seat)) Instance->Destroy();
         }
     PendingCells.Init(nullptr, 2);
     Super::EndPlay(Reason);

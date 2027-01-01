@@ -31,6 +31,7 @@ class BETAARCADETEAMKFC_API UArcadeMinigameView : public UUserWidget
     GENERATED_BODY()
 public:
     bool Configure(UTextureRenderTarget2D* Texture, UUserWidget* GameUI, int32 InSeat, FVector2D DesignSize);
+    void SetDesignSize(FVector2D DesignSize);
     void Open();
     void Close(FArcadeMinigameResult Result);
     UFUNCTION(BlueprintCallable, Category="Arcade|Presentation") void FinishOpening() { bOpeningFinished = true; }
@@ -59,14 +60,23 @@ struct FArcadePresentationSettings
 {
     GENERATED_BODY()
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Presentation") TSubclassOf<UArcadeMinigameView> FrameClass;
-    /** Reference coordinates for gameplay UI; keep same aspect ratio as render resolution. */
+    /** Gameplay UI coordinates. A 1:1 camera uses the shared square canvas if this is rectangular. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Presentation") FIntPoint DesignResolution = FIntPoint(1920, 1080);
+    /** Texture size. A 1:1 camera uses the shared square resolution if this is rectangular. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Presentation") FIntPoint RenderResolution = FIntPoint(1280, 720);
     /** Outer window in DPI-scaled UI units; native layout letterboxes if its aspect differs. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Presentation") FVector2D WindowSize = FVector2D(640, 360);
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Presentation") FVector2D ScreenMargin = FVector2D(24, 24);
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Presentation", meta=(ClampMin="1", ClampMax="60")) float CaptureFPS = 30;
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Presentation", meta=(ClampMin="0", ClampMax="30")) float CloseTimeout = 5;
+    /** Per-run override. The board and fullscreen preview never use the practice carousel layout. */
+    UPROPERTY(Transient, BlueprintReadOnly, Category="Presentation") bool bPracticeSplitLayout = false;
+    // Per-presentation only. Never write the resolved camera format back to a host or GameMode.
+    bool bSquareCamera = false;
+    FIntPoint GetDesignSize() const;
+    FIntPoint GetRenderSize() const;
+    FVector2D GetBoardWindowSize(FVector2D Viewport) const;
+    void GetPracticeFrame(FVector2D Viewport, int32 Seat, FVector2D& Position, FVector2D& Size) const;
 };
 
 /** Shared SceneCapture/RT/UI path for streamed and standalone minigames. */
@@ -79,7 +89,7 @@ public:
     bool Initialize(AArcadeMinigameEntry* InEntry, int32 Seat, const FArcadePresentationSettings& Settings, bool bFullscreen = false);
     virtual void Tick(float DeltaSeconds) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
-    /** Includes opening/closing; excludes standalone fullscreen presentation. */
+    /** Includes opening/closing; excludes practice and standalone fullscreen presentation. */
     int32 GetVisibleBoardWindowSeat() const;
     bool IsReady() const;
     bool HasFailed() const { return bFailed; }
@@ -105,4 +115,10 @@ private:
     double LastCapture = -1;
     double CloseStarted = 0;
     void Layout();
+    void SetSquareEnvironment(bool bEnabled);
+    void ConfigureRoomLight(class ULightComponentBase* Component);
+    void ApplyLocalVolumes(FVector Location, class FSceneView* View);
+    TArray<TWeakObjectPtr<class ULightComponent>> LocalLights;
+    TArray<TWeakObjectPtr<class USkyLightComponent>> LocalSkyLights;
+    TArray<TWeakObjectPtr<class APostProcessVolume>> LocalVolumes;
 };

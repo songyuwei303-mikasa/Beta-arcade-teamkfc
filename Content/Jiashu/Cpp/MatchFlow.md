@@ -1,5 +1,7 @@
 # 主菜单、对局、胜利结算与 UI 接口
 
+2027-01-01　当前菜单接入以 [ClubUI.md](ClubUI.md) 为准。选角、练习、设置、弹窗都位于 MainMenu 内。练习按席位使用空闲宿主，等待卸载完成后发出 OnPracticeFinished，保持棋盘纪录不变。任一席正在练习时不能开始正式对局。
+
 2026-10-21。本文件是流程阶段的当前约定，优先于 BoardCells.md 中最初的自动开局描述。
 
 ## 生命周期
@@ -40,7 +42,7 @@ UI 的按钮点击调用上述入口。状态/格子事件用于更新显示，�
 
 小游戏中的 Exit 仍不接 Cancel，不自动弹菜单。暂停、断连整局暂停尚未实现。
 
-## 现有最简 UI
+## 初版 UI 接入记录
 
 2026-10-22：用户已在 L_Main 接上最简界面，逻辑已跑通。资产包括 `Content/Jiashu/UI/WBP_MainMenu`、`WBP_Results`、`WBP_RootUI`，以及 `Content/Jiashu/SystemBlueprint/BP_ArcadeUIManager`。开始和再来一局都走 `Start New Round`，返回菜单走 `Return To Main Menu`。
 

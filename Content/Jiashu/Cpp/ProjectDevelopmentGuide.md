@@ -2,9 +2,15 @@
 
 # Beta Arcade：项目开发约定与交接
 
+**方形小游戏画面（UE 5.7）**　见 [MinigamePresentation.md](MinigamePresentation.md) 首节。Entry 选中的相机设 Aspect Ratio = 1，勾选 Constrain Aspect Ratio。用 ArcadeMinigameTestGameMode 直接 Play 验收构图和局部灯光。当前 L_Main 与独立测试共用 1600×1600 设计面和渲染目标。旧宽屏相机沿用原设置。
+
+**菜单与设置（2027-01-01）**　[ClubUI.md](ClubUI.md) 是当前 UI 接入说明。主菜单、弹窗、设置、结算共用单一选中项。Local Game 先选角、双方确认后开始。Minigames 可单人全屏或双人分别练习，成绩不入棋盘。Settings 已有提示、窗口模式、主音量、音效和两套键盘改键。Online Room 仅展示开发中提示。下文最简菜单与独立导航属于早期记录。选设备、断连暂停、累计比分、联网未实现。
+
+**双人角色（2027-01-01）**　`L_Main` 的 `BP_ArcadeBoardCharacter` 默认 P1 天使、P2 小恶魔，选角可互换外观，输入仍跟随席位。两名角色共用 `BS_BoardLocomotion`，当前以 `angle-Hold02` 暂代待机。模型路径、替换待机和运行验证见 [BoardMovement.md](BoardMovement.md) 首节。
+
 **引擎迁移完成（2026-10-22）：** 本目录现在是 UE **5.7.4** 工程，EngineAssociation=5.7。原 15 个资源和 3 张地图已在 5.7 重建，玩法 C++ 保持一致；13 项编辑器测试和 4 项真实 GPU 运行测试全部通过、零测试警告。Windows 打包成功，打包程序另通过 4 项运行测试。原 5.8 工程保留在旧目录。打开方式、Git 分支、验证证据及人工验收范围见 [UE57Migration.md](UE57Migration.md)。
 
-**当前进展（2026-10-22，以此段为准）：** 公共对局循环已经接通。流程是 MainMenu → Playing → Ending → Results，见 [MatchFlow.md](MatchFlow.md)。L_Main 已有最简 UI：`WBP_MainMenu`、`WBP_Results`、`WBP_RootUI`、`BP_ArcadeUIManager`，可以开始新游戏和再来一局。胜利条件是同一席占满一行、一列或一条对角线。BeginPlay 不自动开局。`InitializeOnBeginPlay` 已废弃并忽略。小游戏中途仍不能主动退出。尚未做：选设备页、断连/暂停、跨局累计比分、更多小游戏、最终美术。下方写着“还没有菜单／还没做总胜负”的句子是更早的快照。
+**对局流程（2026-10-22）**　公共对局循环已经接通。流程是 MainMenu → Playing → Ending → Results，见 [MatchFlow.md](MatchFlow.md)。BeginPlay 不自动开局。`InitializeOnBeginPlay` 已废弃并忽略。小游戏中途仍不能主动退出。
 
 **F/G 初版记录：** F/G 格子交互、单局池分配与独立纪录已接入 L_Main，见 [BoardCells.md](BoardCells.md)。九格和默认池已建立，两个宿主 Start Automatically 已关闭。用户已确认：仅成功完成可占格、平分保留原主、同格按完成顺序比较严格更优成绩。UE 完整构建、12 项编辑器测试和 1 项真实地图离屏运行测试通过；人工试玩与美术动画待验收。对局总胜负、疲劳伪随机和正式 UI 尚未实现。下文 A–E 历史记录保留，F/G 接口以 BoardCells.md 为准。
 
@@ -63,7 +69,7 @@
 - `ArcadeGamepadMath.h`：摇杆死区、十字键优先、POV 方向转换。
 - `UArcadeMenuWidget`：显式按钮列表的双席位导航；鼠标和确认键执行相同的按钮 OnClicked。
 - `AArcadeInputDemoGameMode`、`AArcadeInputDemoController`、`UArcadeInputDemoWidget`：临时输入工作台，不是正式游戏框架。
-- `AArcadeBoardGameMode`、`AArcadeBoardController`、`AArcadeBoardCharacter`：正式双席位连续移动基础版；一个共享视角、按 Seat0/Seat1 PlayerStart 生成角色，无第二个 LocalPlayer 或 Possess，Controller 不创建测试 UI。地图与角色美术／AnimBP／移动调参见 BoardMovement.md；占位 Cube 可被蓝图隐藏，使用 Character 自带 Mesh。
+- `AArcadeBoardGameMode`、`AArcadeBoardController`、`AArcadeBoardCharacter` 使用共享视角，按 Seat0/Seat1 PlayerStart 生成角色，无第二个 LocalPlayer 或 Possess，Controller 不创建测试 UI。正式蓝图已隐藏 Cube，使用 Character 自带 Mesh，外观与移动调参见 BoardMovement.md。
 - `AArcadeMinigameEntry`、`UArcadeMinigameSession`、`UArcadeMinigameSubsystem`：阶段 A。两席会话、输入交接、结果通知；不改格子归属。
 - `AArcadeMinigameTestGameMode`：阶段 C。独立地图调用同一会话，并走 E 的全屏画中画。
 - `AArcadeMinigameInstanceHost`：阶段 D。同图双实例加载、卸载和输入恢复。
@@ -126,7 +132,7 @@
 
 鼠标事件继续交给原生 UMG，鼠标不发送玩法输入。默认静止 3 秒隐藏光标，移动、点击、滚轮恢复显示。正式 Controller 需要承接测试 Controller 当前设置的 `GameAndUI`、不锁鼠标、捕获时不自动隐藏光标等行为。
 
-`UArcadeMenuWidget` 使用 `SetNavigationButtons` 提供的有序按钮列表，支持双席位独立选择和按住重复；它不是任意 UI 的自动空间导航系统。文本框、滑条、复杂网格导航需要另行实现。
+`UArcadeMenuWidget` 使用 `SetNavigationButtons` 提供的有序按钮列表。两席和鼠标共用选择，支持长按重复。主菜单子类 `UArcadeClubMenu` 另行处理选角、练习、滑条与改键网格。
 
 测试面板收到确认后点击选中按钮属于正确的输入消费，不是 UMG 抢走了键盘2的确认。面板的“仅输入测试”开关只是诊断选项。正式玩法切换接收对象后，不应让后台菜单继续响应。
 

@@ -6,7 +6,7 @@
 
 要使用输入测试面板，请打开 L_TestingLevel，在 World Settings 的 GameMode Override 明确选择 ArcadeInputDemoGameMode 后按 Play，无需连接蓝图节点。None 现会继承正式 GameMode。Demo 仍是独立输入测试工作台，输入 Subsystem 不依赖它。
 
-面板使用英文以避免系统字体缺少中文字形。蓝色为 P1 的导航选择，橙色为 P2，紫色表示两人选中同一个按钮。鼠标可以直接点击任意按钮。方向导航采用列表顺序、循环和按住重复（首次 0.4 秒，后续 0.12 秒）。选择按键在按下时触发 OnClicked；同时按着两个确认键只算一次确认。
+面板使用英文。两席与鼠标共用一个选中项。列表循环导航并支持长按重复（首次 0.4 秒，后续 0.12 秒）。确认按下触发 OnClicked，同一按钮上两席重叠确认只触发一次。
 
 Escape 是 P1 退出动作，在面板中仅显示退出请求，不关闭程序。PIE 中使用 Shift+F1 释放焦点，再点编辑器停止按钮。方向 X 向右为正、Y 向上为正；键盘斜向归一化，摇杆采用径向死区和幅度重映射。
 
@@ -43,7 +43,7 @@ Get Seat State 可观察当前来源、连接状态、方向和按钮状态。On
 
 测试面板新增 Toggle UI navigation / input-only test 按钮。关闭导航后仍显示方向和按键事件，但不会导航或激活按钮；鼠标仍可操作。该开关只影响测试面板，不改变公共输入接口。
 
-用 ArcadeMenuWidget 作为 Widget Blueprint 父类。在 Construct 时用 Set Navigation Buttons 提供有序 UButton 数组，再把 Widget 设为相应席位的接收对象。按钮的 OnClicked 同时用于鼠标点击和玩家确认。每个席位的选择独立，鼠标不改变设备归属。On Menu Exit 和 On Selection Changed 可在蓝图扩展。
+用 ArcadeMenuWidget 作为列表式 Widget Blueprint 父类。在 Construct 时用 Set Navigation Buttons 提供有序 UButton 数组，再把 Widget 设为相应席位的接收对象。鼠标与两席确认触发同一个 OnClicked。Get Selected Button(0/1) 返回相同索引。On Selection Changed 的 Seat 仅指操作来源，初始与鼠标为 -1。可在蓝图扩展 On Menu Exit。主菜单子类的分页导航见 [ClubUI.md](ClubUI.md)。
 
 这是显式列表导航，不是自动发现任意 Widget 的空间布局；文本输入框、滑条和复杂网格导航不在第一版支持范围。面板消失时自动解除仍指向它的接收对象。以后若自行覆盖接口事件，应按需调用父类实现来保留导航。
 
@@ -55,7 +55,7 @@ Get Seat State 可观察当前来源、连接状态、方向和按钮状态。On
 - 采用这一实现是为了在按键进入 UMG 前统一消费自定义确认/退出映射，并在第一帧识别 XInput 手柄。后续增加其它设备后端时应保持接收接口不变。
 - XInput 支持 Xbox/兼容手柄；Sony 后端覆盖上述原装 PS4/PS5 型号的 Windows 标准 HID 布局。**不要在游戏线程上每秒调用 `IDirectInput8::EnumDevices`**：该调用会解析设备 INF 并占用 DirectInput 全局临界区，可造成约 1 秒一次的卡顿；卡顿帧的大 `DeltaSeconds` 会让仍按住方向的角色“闪现”前进。当前策略：首次轮询扫描一次；已知 Sony 设备读取失败（断连）后下一帧再扫；`AutoAssignSeats`／测试面板 Reassign 时显式 `RequestDeviceScan`。已连接设备仍逐帧 `Poll`/`GetDeviceState`。运行中新插入的 PS 手柄不会自动出现在来源列表，需 Reassign／AutoAssign。PS3、未知第三方型号和 Switch 尚未支持。非 Windows 平台目前只有键盘来源。原生 Sony 后端不需要 DS4Windows；若同时使用虚拟 Xbox 映射且未隐藏原始手柄，可能出现同一手柄两份来源，不应把两份都分配给玩家。某些软件切换的蓝牙增强报告模式不符合 Windows 标准 DirectInput 布局，应退出该软件并重新连接原生模式。
 - 只处理当前游戏视口拥有焦点时的玩家输入。失焦取消所有输入，避免后台窗口控制游戏。鼠标事件继续交给原生 UMG。
-- 当前按键由代码固定，来源选择接口已暴露；任意重绑定界面尚未实现。
+- 两套键盘可在 Settings → Input 中改键。GetBinding、BeginRebind、CancelRebind、IsRebinding、GetRebindMessage 和 ResetBindings 见 [ClubUI.md](ClubUI.md)。手柄映射仍固定。
 - 输入取消/连接变化是基础通知，不会自行实施整个游戏的暂停。正式游戏应监听后决定暂停/重连策略。
 - 本地试玩请保持 PIE Number of Players = 1；两名逻辑席位在同一个游戏实例内。这不是网络多人 PIE，也不启用引擎自动分屏。
 

@@ -2,6 +2,17 @@
 
 用户已经在 L_Main 人工验证 D：两席各自进入、移动、提交、卸载和恢复棋盘输入。团队已决定小游戏使用局部光照，不放全局灯光、天空盒等环境对象。
 
+## 方形小游戏怎样摆场景（UE 5.7）
+
+1. 选中小游戏的 CameraComponent，将 **Aspect Ratio** 设为 **1.0**，勾选 **Constrain Aspect Ratio**。勾选后编辑器的相机预览也会显示方形边界。用这条边界摆道具，保留原来的 FOV 或 Ortho Width。
+2. 在小游戏的 Entry 上把 **Camera Source Actor** 指向这台相机。多台相机时尤其要检查，例如 `Rao/L_Game6Final` 同时有一台宽屏和一台方形相机。角色内相机的选法见下文。
+3. 将 World Settings 的 **GameMode Override** 设为 `ArcadeMinigameTestGameMode`。直接在小游戏地图 Play，即可看到居中的完整方形画面。多余的屏幕空间留黑。用这一步验收最终构图、颜色和 UI，无需先放进池子。编辑器自由视口仍有自己的预览灯光和曝光。
+4. 玩法 Widget 在 UMG Designer 里按 **1600×1600** 设计。使用已有 GameUIRoot 和锚点。需要读取自己的显示区域时用控件的本地 Geometry，整个游戏视口的尺寸包含棋盘或黑边。
+5. 两席正式窗口、双人练习、单人练习和独立测试都从 Entry 实际返回的相机得到比例。运行中换镜头会同步调整纹理和画布，保留现有 Widget 和游戏状态。**方形相机**遇到矩形的渲染或设计分辨率时，系统分别将其解析为 1600×1600。已经明确配置的方形尺寸保留。例如可用 1024×1024 的纹理减轻负担，保留 1600×1600 设计面。若自定义设计坐标，测试 GameMode 与两个宿主需要配成相同的方形尺寸。非方形相机仍遵循各自宿主原有配置。
+6. 方形小游戏使用局部光照。使用 Point、Spot 或 Rect Light，保留默认 View Lighting Channels。运行时独立测试和正式窗口都关闭天空光、大气、云和雾的捕获。主地图保留自身环境。串流实例的默认灯光按 P1、P2 分配到视图通道 1、2。实例中的 SkyLight 在显示期间禁用。开始显示时已放置的无限范围 PostProcessVolume 只在本实例的捕获视图中应用。建议用相机后处理控制曝光，避免再放全局光、动态创建全局后处理，或手动覆盖视图通道。
+
+`L_Main` 两个宿主现用 `WBP_MinigameFrame`，各自的 Design Resolution 和 Render Resolution 均为 1600×1600，Window Size 为 800×800 UMG 单位。窄屏会缩小方形窗口以适应半屏。窗口边框、DPI 和像素密度会改变实际显示大小。比较时看物体相对四边的位置，动态玩法、随机道具、渲染历史和不同时间点的画面会有差异。
+
 ## 现在的公共显示结构
 
 每个实例独有 `ArcadeMinigamePresentation`、SceneCapture、RenderTarget、`ArcadeMinigameView` 外框以及小游戏 Widget。没有第二 LocalPlayer，也不切换棋盘主相机。
@@ -21,7 +32,9 @@ Entry 指定的 CameraComponent
 
 拍摄采用仅显示本实例 Level Actor 的列表；动态生成物体也必须属于本实例 Level。这个列表隔离可见几何体，不创建独立光照世界。团队的局部光照约定仍然适用。
 
-## 第一次测试：无需制作新 Widget
+## 原生布局的默认配置（旧版接入参考）
+
+现有 L_Main 已配置外框和对局入口，保留两个宿主的 Start Automatically 关闭。以下说明用于从零搭建。
 
 1. 完整构建后打开 UE，直接打开已有 L_Main。
 2. 两个宿主保留此前的 Seat、小游戏地图、位置偏移和 Start Automatically。
@@ -30,7 +43,7 @@ Entry 指定的 CameraComponent
 5. PIE 玩家数仍为 1。P1 窗口在左上角，P2 在右上角。主相机继续显示棋盘。
 6. 小窗口内应同时看到场景和原有计时 UI。分别完成两个小游戏；完成一份只关闭那一份，另一份继续。
 
-Window Size / Screen Margin 的单位是经过 DPI 缩放的 UMG 单位，不是渲染纹理像素；窗口太大或屏幕太窄时两个窗口可能重叠，需要设计侧调整。这一版不擅自确定最终布局。
+Window Size / Screen Margin 使用经过 DPI 缩放的 UMG 单位。非方形相机仍按原有窗口尺寸布局，窄屏下注意两窗间距。
 
 Render Resolution 决定清晰度与绘制开销，允许 16～4096 每边；Design Resolution 是小游戏 UI 的设计坐标。两者须保持相同宽高比，例如 1920×1080 对应 1280×720。改窗口大小不必提高纹理分辨率。窗口比例与设计比例不一致时，默认布局保持比例并留黑边，不拉伸画面。
 
@@ -58,7 +71,7 @@ Entry 的 `Get Minigame Camera` 可以在蓝图的 Overrides 中覆写，直接�
 
 必须返回本实例 Level 内的相机。返回别的实例/主棋盘相机、无相机、多个无法区分的相机，会拒绝开始或取消异常会话并清理；不会悄悄选择某个全局对象。异步创建的相机应在 MarkReady 前准备好。
 
-画面比例由 Render Resolution 决定，建议相机的 Aspect Ratio 也设成对应比例；不承诺复制 PlayerCameraManager 的相机震动/Modifier、专用自定义投影或所有 CineCamera 效果。相机组件本身的运动/普通后处理走公共路径。
+方形相机按本文首节处理。其他相机按宿主 Render Resolution 拍摄。相机组件本身的运动与普通后处理走公共路径。PlayerCameraManager 的震动、Modifier、自定义投影和特殊 CineCamera 效果需要单独验证。
 
 ## 从创建蓝图开始定制外框
 
@@ -81,7 +94,7 @@ Border / Overlay（最外层，可放边框）
         Overlay：GameUIRoot
 ```
 
-- DesignSurface 的宽高由代码根据 Design Resolution 设置。Designer 中可先设 1920×1080，方便预览。
+- DesignSurface 的宽高由代码根据实际设计分辨率设置。方形小游戏的 Designer 预览可先设 1600×1600。
 - ViewImage 与 GameUIRoot 的 Overlay Slot，Horizontal Alignment / Vertical Alignment 都设 Fill。
 - ViewImage 先不用设置 Brush 图片，运行时会自动连接 RenderTarget。
 - GameUIRoot 留空，运行时自动加入当前小游戏的 Widget。
@@ -141,7 +154,15 @@ Close Timeout 默认 5 秒（最长 30 秒），防止忘记 FinishClosing 导�
 - Alt+Tab / 手柄断连仍只取消持续输入，不自动退出或暂停小游戏。
 - 两个真实小游戏同时运行时测帧率。默认两张 1280×720、30 FPS 是起点，不是所有设备的性能保证。
 
-## 已完成的验证与尚需人工验证的部分
+## UE 5.7 方形窗口验证
+
+Editor 与 Win64 Development 均编译通过。19 项编辑器自动化通过。7 次 GPU 离屏测试通过，报告在 `Saved/Automation/SquareFinal*/index.json`。其中 4 次为飞镖和泡泡各自的独立测试、L_Main 双实例测试，另有旧 WalkToGoal 两种模式和原有单人及双人练习回归。实测 1280×720 视口中，独立游戏区为 720×720，棋盘两个外框内部各约 527×527，实际渲染目标和画布都是 1600×1600。核对了镜头位置、旋转、FOV、HUD 覆盖范围、四边可见性与双实例清理。未做逐像素比对、打包或手柄通关测试。
+
+- 截图在 `Saved/Screenshots/SquareFinalDartTestMinigameStandalone.png` 与 `SquareFinalDartBoardMinigamePresentation.png`。泡泡同名替换 Dart 为 Bubble。
+- 需要测试未入池的新地图时，可在独立的 `-game /Game/Jiashu/Levels/L_Main -RenderOffscreen` 进程中运行 `Arcade.Minigame.PresentationRuntime`，附加 `-ArcadePresentationMap=/Game/目录/地图.地图`。测试会临时从两个宿主加载指定地图，要求有 Entry、相机、HUD 且能持续运行数秒。独立地图使用 `Arcade.Minigame.StandalonePresentationRuntime`。不保存地图或改池。
+- 本次两次泡泡测试有蓝图空引用警告，检查 `BP_BubbleEntry.BubbleaGameCharacter` 和 `WBP_BubbleGameUI.BubbleGameCharacter`。双实例还出现 Nanite 与半透明材质不兼容警告。原练习测试有羊生成点碰撞警告。画面验收不代表这些关卡的玩法逻辑已就绪。
+
+## 早期验证记录
 
 2026-10-20 最终源码已完成 UE 5.8 Editor Development 构建。中断恢复时核对了实际源码、DLL 时间与以下报告，未重复改写或重新执行已经通过的流程：
 

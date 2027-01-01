@@ -23,8 +23,16 @@ public:
 
     UFUNCTION(BlueprintPure, Category="Arcade|Board") int32 GetSeat() const { return LogicalSeat; }
     UFUNCTION(BlueprintPure, Category="Arcade|Board") FVector2D GetMoveDirection() const { return MoveDirection; }
+    /** Cosmetic only. Input, record ownership and player color still follow GetSeat(). */
+    UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Arcade|Board|Appearance") bool bIsAngel = false;
+    void SetAngelAppearance(bool bAngel);
 
 protected:
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Arcade|Board|Appearance") TObjectPtr<class USkeletalMesh> AngelMesh;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Arcade|Board|Appearance") TObjectPtr<class USkeletalMesh> DemonMesh;
+    /** Shared motion clips. The horizontal axis is ground speed as a percentage of Max Walk Speed. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Arcade|Board|Appearance") TObjectPtr<class UBlendSpace1D> BoardLocomotion;
+    UFUNCTION(BlueprintImplementableEvent, Category="Arcade|Board|Appearance") void OnAppearanceAssigned(bool bAngel);
     /** Receives unconsumed board input. Confirm first attempts native cell interaction. */
     UFUNCTION(BlueprintImplementableEvent, Category="Arcade|Board")
     void OnBoardButton(int32 Seat, EArcadeInputAction Action, bool bPressed);

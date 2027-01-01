@@ -16,6 +16,7 @@
 #include "EngineUtils.h"
 #include "Components/CapsuleComponent.h"
 #include "Tests/AutomationCommon.h"
+#include "UnrealClient.h"
 struct FArcadeBoardCellTestAccess
 {
     static void Assign(AArcadeBoardCell* Cell, UArcadeMinigameDefinition* Game) { Cell->Assign(nullptr, Game); }
@@ -145,16 +146,22 @@ public:
         AArcadeBoardRound* Round = nullptr;
         for (TActorIterator<AArcadeBoardRound> It(World); It; ++It) { Round = *It; break; }
         auto* Board = Cast<AArcadeBoardGameMode>(World->GetAuthGameMode());
-        if (!Round || !Board) { Test->AddError(TEXT("Main map missing ready board")); return true; }
+        if (!Round || !Board || !Board->AreBoardCharactersReady() || !World->GetGameInstance() ||
+            !IsValid(Round->Seat0Host) || !IsValid(Round->Seat1Host) || Round->Cells.Num() != 9)
+        { Test->AddError(TEXT("Main map missing ready board, hosts or nine cells")); return true; }
         auto* H0 = Round->Seat0Host.Get(); auto* H1 = Round->Seat1Host.Get();
         auto* Input = World->GetGameInstance()->GetSubsystem<UArcadeInputSubsystem>();
-        auto* Cell = Round->Cells[4].Get();
+        if (!Input) { Test->AddError(TEXT("Missing input subsystem")); return true; }
+        auto* Cell = Round->GetCellAt(1,1);
+        if (Phase != 0 && !IsValid(Cell)) { Test->AddError(TEXT("Missing center cell")); return true; }
         if (Phase == 0)
         {
+            if (!Input->GetInputReceiver(0) && FPlatformTime::Seconds() - Started < 5.0) return false;
             Test->TestEqual(TEXT("Main map begins at menu"), Round->FlowState, EArcadeFlowState::MainMenu);
             Test->TestNotNull(TEXT("Main menu routes P1 input to menu"), Cast<UArcadeMenuWidget>(Input->GetInputReceiver(0)));
-            if (!Test->TestTrue(TEXT("UI explicitly starts match"), Round->StartNewRound(45))) { Test->AddError(Round->LastError); return true; }
+            if (!StartFixtureRound(Round, 45)) return true;
             Cell = Round->GetCellAt(1,1);
+            if (!Test->TestNotNull(TEXT("Center cell allocated"), Cell)) return true;
             Test->TestEqual(TEXT("Nine cells in actual main map"), Round->Cells.Num(), 9);
             Test->TestTrue(TEXT("No automatic games"), H0->State == EArcadeInstanceState::Idle && H1->State == EArcadeInstanceState::Idle);
             for (int32 Seat = 0; Seat < 2; ++Seat)
@@ -163,16 +170,34 @@ public:
                 if (!Character) { Test->AddError(TEXT("Missing board character")); return true; }
                 Character->SetActorLocation(Cell->GetActorLocation() + FVector(0, Seat ? 50 : -50, 90), false, nullptr, ETeleportType::TeleportPhysics);
                 Character->GetCapsuleComponent()->UpdateOverlaps();
-                Test->TestTrue(TEXT("Standing capsule overlaps selected cell"), Cell->ContainsCharacter(Character));
+                if (!Test->TestTrue(TEXT("Standing capsule overlaps selected cell"), Cell->ContainsCharacter(Character))) return true;
                 IArcadeInputReceiver::Execute_ArcadeButton(Character, Seat, EArcadeInputAction::Confirm, true);
-                Test->TestTrue(TEXT("Confirm reserves the selected cell"), Round->GetChallengedCell(Seat) == Cell);
+                Test->TestTrue(TEXT("Press begins a hold without reserving the cell"),
+                    Character->IsHoldingConfirm() && !Round->GetChallengedCell(Seat));
+                // Exercise partial progress without relying on the test machine's frame rate.
+                Character->Tick(0.25f * FMath::Max(0.1f, Character->ConfirmHoldSeconds));
+                Test->TestTrue(TEXT("Partial hold reports progress"), FMath::IsNearlyEqual(Character->GetConfirmHoldProgress(), 0.25f));
+                IArcadeInputReceiver::Execute_ArcadeButton(Character, Seat, EArcadeInputAction::Confirm, false);
+                Test->TestTrue(TEXT("Short release clears progress without launching"),
+                    !Character->IsHoldingConfirm() && Character->GetConfirmHoldProgress() == 0.f &&
+                    !Round->GetChallengedCell(Seat) && Input->GetInputReceiver(Seat) == Character);
+                IArcadeInputReceiver::Execute_ArcadeButton(Character, Seat, EArcadeInputAction::Confirm, true);
             }
-            Test->TestFalse(TEXT("Cannot reroll while players loading"), Round->StartNewRound(77));
             Phase = 1;
+        }
+        else if (Phase == 1 && !bCheckedHolds)
+        {
+            // Gameplay ticks, not a delay or direct TryInteract call, must finish both holds.
+            if (Board->GetSeatCharacter(0)->IsHoldingConfirm() || Board->GetSeatCharacter(1)->IsHoldingConfirm()) return false;
+            for (int32 Seat = 0; Seat < 2; ++Seat)
+                if (!Test->TestTrue(TEXT("Each completed hold reserves the center cell"), Round->GetChallengedCell(Seat) == Cell))
+                    return true;
+            Test->TestFalse(TEXT("Cannot reroll while players loading"), Round->StartNewRound(77));
+            bCheckedHolds = true;
         }
         else if (Phase == 1 && H0->State == EArcadeInstanceState::Running && H1->State == EArcadeInstanceState::Running)
         {
-            OldRun = H0->ActiveRun;
+            OldRun.Reset(H0->ActiveRun.Get());
             Test->TestTrue(TEXT("Both real Blueprint games have presentations"), H0->Presentation && H1->Presentation);
             Test->TestTrue(TEXT("Real sample result accepted"), H0->ActiveRun->Finish(10));
             Test->TestEqual(TEXT("Result immediately owns originating cell"), Cell->OwnerSeat, 0);
@@ -188,9 +213,9 @@ public:
             Test->TestTrue(TEXT("Both input routes restored"), Input->GetInputReceiver(0) == Board->GetSeatCharacter(0) && Input->GetInputReceiver(1) == Board->GetSeatCharacter(1));
             Test->TestTrue(TEXT("Menu request accepted"), Round->ReturnToMainMenu());
             Round->Tick(0);
-            Test->TestTrue(TEXT("New round accepted after cleanup"), Round->StartNewRound(77));
+            if (!StartFixtureRound(Round, 77)) return true;
             Test->TestFalse(TEXT("New round resets per-cell record"), Cell->bHasRecord);
-            Test->TestFalse(TEXT("Late old result rejected"), OldRun.IsValid() && OldRun->Finish(999));
+            Test->TestFalse(TEXT("Late old result rejected"), OldRun->Finish(999));
             auto* Character = Board->GetSeatCharacter(0);
             Character->SetActorLocation(FVector(1800,1800,150), false, nullptr, ETeleportType::TeleportPhysics);
             Character->GetCapsuleComponent()->UpdateOverlaps();
@@ -198,11 +223,12 @@ public:
             Character->SetActorLocation(Cell->GetActorLocation() + FVector(0,-50,90), false, nullptr, ETeleportType::TeleportPhysics);
             Character->GetCapsuleComponent()->UpdateOverlaps();
             IArcadeInputReceiver::Execute_ArcadeButton(Character, 0, EArcadeInputAction::Confirm, true);
-            Test->TestTrue(TEXT("Player can enter another challenge"), Round->GetChallengedCell(0) == Cell);
+            Test->TestTrue(TEXT("Player can begin a fresh hold"), Character->IsHoldingConfirm());
             Phase = 3;
         }
         else if (Phase == 3 && H0->State == EArcadeInstanceState::Running)
         {
+            Test->TestTrue(TEXT("Fresh hold starts the selected challenge"), Round->GetChallengedCell(0) == Cell);
             Test->TestTrue(TEXT("Failed completion accepted by session"), H0->ActiveRun->Finish(500, false));
             Test->TestFalse(TEXT("Failure cannot claim unowned cell"), Cell->bHasRecord);
             Phase = 4;
@@ -236,11 +262,24 @@ public:
         }
         else if (Phase == 6 && Round->FlowState == EArcadeFlowState::Results)
         {
+            if (!bCapturedResults)
+            {
+                auto* Menu = Cast<UArcadeMenuWidget>(Input->GetInputReceiver(0));
+                if (!Test->TestTrue(TEXT("Shared result menu receives both players"), Menu && Input->GetInputReceiver(1) == Menu)) return true;
+                const int32 Before = Menu->GetSelectedButton(1);
+                Menu->ArcadeDirection_Implementation(0, FVector2D(0,-1));
+                Menu->ArcadeDirection_Implementation(0, FVector2D::ZeroVector);
+                Test->TestTrue(TEXT("P1 also moves P2's result selection"), Before != Menu->GetSelectedButton(1) &&
+                    Menu->GetSelectedButton(0) == Menu->GetSelectedButton(1));
+                FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/Club_Results.png"), true, false);
+                bCapturedResults = true;
+                return false;
+            }
             Test->TestTrue(TEXT("Other game system-cancelled"), OtherRun.Get() && OtherRun->Result.Outcome == EArcadeMinigameOutcome::Cancelled);
             Test->TestFalse(TEXT("Cancellation cannot claim other cell"), Round->GetCellAt(2,2)->bHasRecord);
             Test->TestNotNull(TEXT("Results routes P1 input to menu"), Cast<UArcadeMenuWidget>(Input->GetInputReceiver(0)));
             Test->TestNotNull(TEXT("Results routes P2 input to menu"), Cast<UArcadeMenuWidget>(Input->GetInputReceiver(1)));
-            Test->TestTrue(TEXT("Rematch from Results"), Round->StartNewRound(99));
+            if (!StartFixtureRound(Round, 99)) return true;
             Test->TestEqual(TEXT("Rematch clears winner"), Round->WinnerSeat, INDEX_NONE);
             Test->TestFalse(TEXT("Rematch clears claims"), Round->GetCellAt(0,0)->bHasRecord);
             // Start then abandon while still loading: no late entry can revive the match.
@@ -261,11 +300,37 @@ public:
         return false;
     }
 private:
+    bool bCapturedResults = false;
+    // L_Main now has a changing production pool. Use the same real map fixture as DynamicInstances
+    // so both seats always exercise the lower-elapsed-time rule, regardless of current game content.
+    bool StartFixtureRound(AArcadeBoardRound* Round, int32 Seed)
+    {
+        auto* Sample = NewObject<UArcadeMinigameDefinition>(Round);
+        Sample->Map = TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/Jiashu/MiniGames/TestMiniGame_WalkToGoal/L_WalkToGoalMiniGame.L_WalkToGoalMiniGame")));
+        Sample->Metric = EArcadeRecordMetric::ElapsedSeconds;
+        Sample->Direction = EArcadeRecordDirection::LowerWins;
+        auto* Pool = NewObject<UArcadeMinigamePool>(Round);
+        Pool->Games.Add(Sample);
+        TMap<AArcadeBoardCell*, TStrongObjectPtr<UArcadeMinigamePool>> Original;
+        for (AArcadeBoardCell* Cell : Round->Cells)
+        {
+            if (!IsValid(Cell) || !IsValid(Cell->Pool)) { Test->AddError(TEXT("Missing L_Main cell or pool")); return false; }
+            Original.Add(Cell, TStrongObjectPtr<UArcadeMinigamePool>(Cell->Pool.Get()));
+        }
+        for (const auto& Pair : Original) Pair.Key->Pool = Pool;
+        const bool bStarted = Round->StartNewRound(Seed);
+        // StartNewRound sorts the array. Restore by cell identity immediately after allocation.
+        for (const auto& Pair : Original) Pair.Key->Pool = Pair.Value.Get();
+        if (!bStarted) Test->AddError(Round->LastError);
+        return bStarted;
+    }
+
     FAutomationTestBase* Test;
     double Started;
     double FirstValue = 0;
     int32 Phase = 0;
-    TWeakObjectPtr<UArcadeMinigameSession> OldRun;
+    bool bCheckedHolds = false;
+    TStrongObjectPtr<UArcadeMinigameSession> OldRun;
     TStrongObjectPtr<UArcadeMinigameSession> OtherRun;
 };
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FArcadeBoardRuntimeTest, "Arcade.Board.CellRuntime", EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)

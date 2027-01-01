@@ -1,5 +1,9 @@
 #include "ArcadeBoardCharacter.h"
 #include "ArcadeBoardCell.h"
+#include "ArcadeBoardRound.h"
+#include "Animation/AnimSingleNodeInstance.h"
+#include "Animation/BlendSpace1D.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "EngineUtils.h"
 #include "ArcadeInputSubsystem.h"
 #include "Components/CapsuleComponent.h"
@@ -46,14 +50,38 @@ void AArcadeBoardCharacter::InitializeSeat(int32 InSeat, float InMovementYaw)
     StopBoardMovement();
     LogicalSeat = InSeat >= 0 && InSeat < 2 ? InSeat : INDEX_NONE;
     MovementYaw = InMovementYaw;
-    SeatLabel->SetText(FText::FromString(FString::Printf(TEXT("P%d"), LogicalSeat + 1)));
     SeatLabel->SetTextRenderColor(LogicalSeat == 0 ? FColor(70, 150, 255) : FColor(255, 150, 40));
     SeatLabel->SetWorldRotation(FRotator(60.f, MovementYaw + 180.f, 0.f));
+    SetAngelAppearance(LogicalSeat == AArcadeBoardRound::DefaultAngelSeat);
+}
+
+void AArcadeBoardCharacter::SetAngelAppearance(bool bAngel)
+{
+    bIsAngel = bAngel;
+    if (USkeletalMesh* Model = bAngel ? AngelMesh.Get() : DemonMesh.Get())
+    {
+        USkeletalMeshComponent* Body = GetMesh();
+        Body->SetSkeletalMesh(Model);
+        if (BoardLocomotion)
+            Body->PlayAnimation(BoardLocomotion, true);
+    }
+    SeatLabel->SetText(FText::FromString(FString::Printf(TEXT("P%d  %s"), LogicalSeat + 1, bAngel ? TEXT("Angel") : TEXT("Devil"))));
+    OnAppearanceAssigned(bAngel);
 }
 
 void AArcadeBoardCharacter::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (BoardLocomotion)
+    {
+        UAnimSingleNodeInstance* Player = GetMesh()->GetSingleNodeInstance();
+        if (Player && Player->GetCurrentAsset() == BoardLocomotion)
+        {
+            const double MaxSpeed = GetCharacterMovement()->MaxWalkSpeed;
+            const double Fraction = MaxSpeed > 0.0 ? FMath::Min(GetVelocity().Size2D() / MaxSpeed, 1.0) : 0.0;
+            Player->SetBlendSpacePosition(FVector(100.0 * Fraction, 0.0, 0.0));
+        }
+    }
     const FRotationMatrix Basis(FRotator(0, MovementYaw, 0));
     AddMovementInput(Basis.GetUnitAxis(EAxis::X), MoveDirection.Y);
     AddMovementInput(Basis.GetUnitAxis(EAxis::Y), MoveDirection.X);
